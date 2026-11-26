@@ -87,6 +87,64 @@ class NavigationBarVisibilityTest {
     }
 
     @Test
+    fun reachingTheEndOfTheContentBringsTheBarBack() {
+        val bar = NavigationBarVisibility(threshold)
+        bar.onScroll(consumedY = -20f, unconsumedY = 0f)
+
+        bar.onScroll(consumedY = -5f, unconsumedY = -3f)
+
+        assertTrue(bar.visible)
+    }
+
+    @Test
+    fun scrollingToTheRowsTheBarCoversAtTheEndKeepsTheBar() {
+        val bar = NavigationBarVisibility(threshold, endSlackPx = 60f)
+        bar.onScroll(consumedY = -20f, unconsumedY = 0f)
+        bar.onScroll(consumedY = 0f, unconsumedY = -3f)
+
+        bar.onScroll(consumedY = -50f, unconsumedY = 0f)
+        bar.onScroll(consumedY = -5f, unconsumedY = -2f)
+        bar.onScroll(consumedY = -50f, unconsumedY = 0f)
+
+        assertTrue(bar.visible)
+    }
+
+    @Test
+    fun scrollingFarPastTheOldEndHidesTheBarAgainWhenMoreContentLoaded() {
+        val bar = NavigationBarVisibility(threshold, endSlackPx = 60f)
+        bar.onScroll(consumedY = -20f, unconsumedY = 0f)
+        bar.onScroll(consumedY = 0f, unconsumedY = -3f)
+
+        bar.onScroll(consumedY = -50f, unconsumedY = 0f)
+        assertTrue(bar.visible)
+        bar.onScroll(consumedY = -25f, unconsumedY = 0f)
+
+        assertFalse(bar.visible)
+    }
+
+    @Test
+    fun scrollingBackAfterTheEndHidesTheBarAsUsualNextTime() {
+        val bar = NavigationBarVisibility(threshold, endSlackPx = 60f)
+        bar.onScroll(consumedY = 0f, unconsumedY = -3f)
+
+        bar.onScroll(consumedY = 12f, unconsumedY = 0f)
+        bar.onScroll(consumedY = -12f, unconsumedY = 0f)
+
+        assertFalse(bar.visible)
+    }
+
+    @Test
+    fun showForgetsThatTheEndWasReached() {
+        val bar = NavigationBarVisibility(threshold, endSlackPx = 60f)
+        bar.onScroll(consumedY = 0f, unconsumedY = -3f)
+
+        bar.show()
+        bar.onScroll(consumedY = -12f, unconsumedY = 0f)
+
+        assertFalse(bar.visible)
+    }
+
+    @Test
     fun showBringsTheBarBackAndForgetsPartialScrolling() {
         val bar = NavigationBarVisibility(threshold)
         bar.onScroll(consumedY = -20f, unconsumedY = 0f)
@@ -127,6 +185,29 @@ class NavigationBarVisibilityTest {
         composeRule.onNodeWithText(library).assertDoesNotExist()
 
         composeRule.onNodeWithTag("list").performTouchInput { swipeDown() }
+        composeRule.onNodeWithText(library).assertExists()
+    }
+
+    @Test
+    fun scrollingAListToItsEndBringsTheBarBack() {
+        val bar = NavigationBarVisibility(threshold)
+        composeRule.setContent {
+            MaeksterTheme {
+                Column {
+                    LazyColumn(Modifier.weight(1f).nestedScroll(bar.nestedScrollConnection).testTag("list")) {
+                        items(40) { Text("Row $it", Modifier.fillMaxWidth().height(48.dp)) }
+                    }
+                    if (bar.visible) MaeksterNavigationBar(current = TopLevelTab.Home, onSelect = {})
+                }
+            }
+        }
+        val library = composeRule.activity.getString(R.string.navigation_tabs_library)
+        composeRule.onNodeWithTag("list").performTouchInput { swipeUp() }
+        composeRule.onNodeWithText(library).assertDoesNotExist()
+
+        repeat(10) { composeRule.onNodeWithTag("list").performTouchInput { swipeUp() } }
+
+        composeRule.onNodeWithText("Row 39").assertExists()
         composeRule.onNodeWithText(library).assertExists()
     }
 

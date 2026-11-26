@@ -431,7 +431,8 @@ private fun MainNavigation() {
     val showMiniPlayer = playerVisible && !keyboardUp
 
     // The navigation bar slides away while you scroll towards the end of a screen and comes back as you scroll
-    // back, open another screen, switch tabs or close the keyboard. The mini-player and messages follow it down.
+    // back, reach the end of the screen, open another screen, switch tabs or close the keyboard. The mini-player and
+    // messages follow it down.
     val barVisibility = rememberNavigationBarVisibility()
     val screenReader = rememberTouchExplorationEnabled()
     val barShown = navigationBarShown(!barVisibility.visible, keyboardUp, screenReader)

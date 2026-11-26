@@ -21,22 +21,34 @@ import kotlin.math.roundToInt
 
 private val SCROLL_THRESHOLD = 16.dp
 
+/** More than the bar takes from the content, so scrolling to the last rows it covers keeps it up. */
+private val END_SLACK = 96.dp
+
 /**
  * Whether the navigation bar is showing. Scrolling a screen towards its end hides the bar, and scrolling back
  * shows it again, so long lists get the bar's height while you browse.
  *
  * Only scrolling that actually moved the content hides the bar. Any drag back shows it, even on content that
  * cannot scroll, so the bar never gets stuck hidden on a screen too short to scroll.
+ *
+ * Reaching the end of the content brings the bar back too (#5): you are likely to move on from there, so the
+ * end of a list is never a dead end. It then stays up while you scroll the last [endSlackPx] towards the end
+ * (the rows it now covers), so it doesn't hide and come back in a loop at the bottom. If more content appears
+ * (a list loading its next page), scrolling past that distance hides it as usual.
  */
 @Stable
 internal class NavigationBarVisibility(
     private val thresholdPx: Float,
+    private val endSlackPx: Float = thresholdPx * (END_SLACK / SCROLL_THRESHOLD),
 ) {
     var visible by mutableStateOf(true)
         private set
 
     /** Distance moved in the current direction since the bar last changed or the direction flipped. */
     private var travel = 0f
+
+    /** How much further towards the end the content may scroll, after reaching its end, before the bar can hide. */
+    private var endSlack = 0f
 
     /**
      * One scroll step, in Compose's sign convention, where negative values move the content towards its end.
@@ -46,8 +58,18 @@ internal class NavigationBarVisibility(
         consumedY: Float,
         unconsumedY: Float,
     ) {
-        val delta = consumedY + unconsumedY.coerceAtLeast(0f)
+        if (unconsumedY < 0f) {
+            reveal()
+            endSlack = endSlackPx
+            return
+        }
+        val delta = consumedY + unconsumedY
         if (delta == 0f) return
+        if (delta < 0f && endSlack > 0f) {
+            endSlack += delta
+            if (endSlack > 0f) return
+            endSlack = 0f
+        }
         if (travel != 0f && (travel > 0f) != (delta > 0f)) travel = 0f
         travel += delta
         if (travel <= -thresholdPx) {
@@ -59,6 +81,11 @@ internal class NavigationBarVisibility(
     }
 
     fun show() {
+        reveal()
+        endSlack = 0f
+    }
+
+    private fun reveal() {
         visible = true
         travel = 0f
     }
