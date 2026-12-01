@@ -1,6 +1,7 @@
 # UX polish 3 — starter handoff
 
-**Status: IN PROGRESS.** Planned on 23 Nov 2026. Wave A merged in PR #61. UX-28 and UX-29 were not needed. Wave B is complete and awaits its PR. The slice list, waves, branches and
+**Status: IN PROGRESS.** Waves A, B and W merged in PRs #61, #70 and #72. Wave C retained the existing bottom navigation behavior at the owner's request (UX-37).
+The slice list, waves, branches and
 statuses are in the [roadmap](../ANDROID_ROADMAP.md#post-m4--ux-polish-3-daily-feel-android-integration-and-visuals).
 The parent issue is [#60](https://github.com/marcus-gt/maekster-android/issues/60); tick its checklist as slices
 complete. Its sub-issues are #58, #18, #20, #22, #19, #8, #4 and #5. #10 stays a sub-issue of #31 but is listed in #60.
@@ -82,12 +83,12 @@ After phone testing UX-32 the owner asked for more widgets. Umbrella [#62](https
 slices UX-38 to UX-44 (#63 to #69), branch `ux/polish-3w-widgets` after wave B merges; wave C follows wave W.
 Shared rules are in #62: `RemoteViews` (D19), Android 12+ only (D20), no sideways scrolling (a platform limit:
 only vertical lists, grids and swipeable stacks), offline-first, updates only on data changes. UX-40 builds the
-shared list plumbing; record it in its handoff for UX-41 to UX-44. Open owner questions sit in each issue.
+shared list plumbing; record it in its handoff for UX-41 to UX-44. UX-42 generalised the album grid into
+`widget/AlbumShelfWidget.kt` (one `AlbumShelf` entry per Home album shelf). Open owner questions sit in each issue.
 
 ## Next action
 
-Wave B branch `ux/polish-3b-android-integration` was cut from `origin/main` at `c31d5892` (PR #61).
-[UX-30](UX-30-output-switcher.md), [UX-31](UX-31-launcher-shortcuts.md) and [UX-32](UX-32-now-playing-widget.md) are
-complete (playback fixes found during UX-32 are in `d0071de5`). [UX-33](UX-33-predictive-back.md) is complete too, so
-wave B is ready for a PR (the owner pushes and opens it). After it merges: mark UX-30 to UX-33 Merged and cut
-`ux/polish-3w-widgets` from a fresh `origin/main` (wave W comes before wave C).
+Wave B merged in PR #70 and Wave W merged in PR #72. The existing Wave C branch already carried UX-37 and
+was brought forward from its original base `bf9407f0` by merging `origin/main` at `7207a305` (PR #72).
+[UX-37](UX-37-navigation-bar-end-of-list.md) retained the existing navigation after the owner declined the prototype.
+When Wave C resumes, check the owner gates for UX-34 to UX-36.
