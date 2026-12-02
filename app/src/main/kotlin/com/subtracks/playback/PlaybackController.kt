@@ -1687,7 +1687,9 @@ class PlaybackController(
      * queue and the player window, which is rebuilt around the playing item without interrupting it. A shuffled
      * queue is re-pinned on the playing song, so its upcoming order is redrawn over the visible songs.
      */
-    suspend fun applyLibraryVisibility() =
+    fun applyLibraryVisibility() = scope.launch { reconcileLibraryVisibility() }
+
+    private suspend fun reconcileLibraryVisibility() =
         startLock.withLock {
             queueRepository.invalidateLibraryCache()
             val player = player ?: return@withLock

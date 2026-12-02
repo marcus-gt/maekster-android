@@ -161,6 +161,12 @@ internal fun LibraryStorageRows(
                     number.format(counts.playlists),
                 ),
             )
+            if (counts.hiddenDownloads > 0) {
+                InfoRow(
+                    stringResource(R.string.settings_hidden_downloads),
+                    number.format(counts.hiddenDownloads),
+                )
+            }
         }
         InfoRow(stringResource(R.string.settings_library_database), bytes(ui.databaseBytes))
         ActionRow(

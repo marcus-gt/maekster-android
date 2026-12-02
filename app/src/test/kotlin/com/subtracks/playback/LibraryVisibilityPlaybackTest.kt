@@ -36,6 +36,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -49,7 +50,12 @@ import java.util.concurrent.Executors
  */
 @RunWith(AndroidJUnit4::class)
 class LibraryVisibilityPlaybackTest {
-    private val dispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private lateinit var playbackThread: Thread
+
+    @Volatile
+    private var checkingPlayerThread = false
+    private val dispatcher =
+        Executors.newSingleThreadExecutor { task -> Thread(task).also { playbackThread = it } }.asCoroutineDispatcher()
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val controllerScope = CoroutineScope(SupervisorJob() + dispatcher)
 
@@ -280,7 +286,12 @@ class LibraryVisibilityPlaybackTest {
     private fun hideLibraryB() {
         runBlocking {
             assertTrue(folders.setEnabled(1, "b", false))
-            controller.applyLibraryVisibility()
+            checkingPlayerThread = true
+            try {
+                controller.applyLibraryVisibility().join()
+            } finally {
+                checkingPlayerThread = false
+            }
         }
     }
 
@@ -288,7 +299,17 @@ class LibraryVisibilityPlaybackTest {
         PlaybackController(
             sources,
             queues,
-            FakePlayerConnection(player),
+            FakePlayerConnection(
+                object : PlayerHandle by player {
+                    override val itemCount: Int
+                        get() {
+                            if (checkingPlayerThread) {
+                                assertSame("Player access must use the playback thread", playbackThread, Thread.currentThread())
+                            }
+                            return player.itemCount
+                        }
+                },
+            ),
             downloads,
             scope = controllerScope,
             networkAvailable = MutableStateFlow(true),

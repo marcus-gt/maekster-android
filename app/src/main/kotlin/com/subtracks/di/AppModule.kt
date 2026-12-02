@@ -632,8 +632,7 @@ fun appModule(
             setEnabled = libraries::setEnabled,
             showMessage = showMessage,
             refreshSurfaces = {
-                val playback = get<PlaybackController>()
-                get<CoroutineScope>().launch { playback.applyLibraryVisibility() }
+                get<PlaybackController>().applyLibraryVisibility()
                 get<com.subtracks.widget.NowPlayingWidgetUpdater>().refresh()
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                     for (shelf in com.subtracks.widget.AlbumShelf.entries) {

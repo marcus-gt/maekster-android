@@ -6,12 +6,16 @@ import androidx.room3.useWriterConnection
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtracks.data.model.Artist
 import com.subtracks.data.model.DownloadStatus
+import com.subtracks.data.model.PinKind
+import com.subtracks.data.model.Playlist
+import com.subtracks.data.model.PlaylistSong
 import com.subtracks.data.model.SongDownload
 import com.subtracks.data.model.Source
 import com.subtracks.data.model.latestRelease
 import com.subtracks.data.prefs.AlbumSort
 import com.subtracks.data.prefs.LibraryListTab
 import com.subtracks.data.prefs.ListQuery
+import com.subtracks.data.prefs.PlaylistSort
 import com.subtracks.data.prefs.SortNameMode
 import com.subtracks.data.repo.MusicFolderRepository
 import kotlinx.coroutines.channels.Channel
@@ -69,6 +73,14 @@ class LibraryVisibilityTest {
                 db.downloadDao().upsert(download)
                 db.downloadDao().upsert(SongDownload(id, "a", DownloadStatus.Completed))
                 dao.upsertArtists(listOf("shared", "featured", "hidden", "uncredited").map { Artist(id, it, it, 0, null) })
+                dao.replacePlaylist(
+                    Playlist(id, "hidden-download", "Mix", null, null, 0, 1),
+                    listOf(PlaylistSong(id, "hidden-download", "b", 0)),
+                )
+                db.pinDao().pin(id, PinKind.Playlist, "hidden-download")
+                db.searchHistoryDao().upsert(id, PinKind.Playlist, "hidden-download", 1)
+                assertEquals(2, db.downloadDao().completedCount(id).first())
+                assertEquals(0L, dao.libraryCounts(id).first().hiddenDownloads)
                 dao.recomputeAggregates(id)
                 db.sourcesDao().setCreditsStale(id, false)
                 db.topSongsDao().replace(id, "shared", listOf("b", "a"), 1)
@@ -165,6 +177,58 @@ class LibraryVisibilityTest {
                         val buckets = letterBucketsQuery(id, LibraryListTab.Albums, ListQuery("Name"), "", SortNameMode.SortName)
                         assertEquals(listOf("A"), dao.letterBuckets(buckets).first().map { it.letter })
                         assertEquals(download, db.downloadDao().find(id, "b"))
+                        assertEquals(1, db.downloadDao().completedCount(id).first())
+                        val offlinePins = db.pinDao().downloadedPins(id).load(params) as PagingSource.LoadResult.Page
+                        assertTrue(offlinePins.data.isEmpty())
+                        assertTrue(dao.searchPlaylists(id, "Mix", 10, downloaded = true).first().isEmpty())
+                        assertTrue(
+                            db
+                                .searchHistoryDao()
+                                .recent(id, downloaded = true)
+                                .first()
+                                .isEmpty(),
+                        )
+                        assertEquals(false, dao.hasDownloadedPlaylists(id, "").first())
+                        assertEquals(1L, dao.libraryCounts(id).first().hiddenDownloads)
+                        assertEquals(
+                            listOf("a"),
+                            db
+                                .downloadDao()
+                                .downloadedSongs(id)
+                                .first()
+                                .map { it.songId },
+                        )
+                        assertTrue(repository.setEnabled(id, "b", true))
+                        assertEquals(setOf("a", "b"), discography.receive().toSet())
+                        assertEquals(2, db.downloadDao().completedCount(id).first())
+                        assertEquals(0L, dao.libraryCounts(id).first().hiddenDownloads)
+                        val restoredPins = db.pinDao().downloadedPins(id).load(params) as PagingSource.LoadResult.Page
+                        assertEquals(listOf("hidden-download"), restoredPins.data.map { it.refId })
+                        assertEquals(listOf("hidden-download"), dao.searchPlaylists(id, "Mix", 10, downloaded = true).first().map { it.id })
+                        assertEquals(
+                            listOf("hidden-download"),
+                            db
+                                .searchHistoryDao()
+                                .recent(id, downloaded = true)
+                                .first()
+                                .map { it.refId },
+                        )
+                        assertEquals(true, dao.hasDownloadedPlaylists(id, "").first())
+                        val playlistQuery = playlistsPageQuery(id, "", PlaylistSort.Name, descending = false, downloaded = true)
+                        dao.replacePlaylist(
+                            Playlist(id, "mixed", "Both", null, null, 0, 1),
+                            listOf(PlaylistSong(id, "mixed", "a", 0), PlaylistSong(id, "mixed", "b", 1)),
+                        )
+                        val playlistPage = dao.downloadedPlaylistsPaging(playlistQuery)
+                        val playlistInvalidated = Channel<Unit>(Channel.CONFLATED)
+                        playlistPage.registerInvalidatedCallback { playlistInvalidated.trySend(Unit) }
+                        val beforeHide = playlistPage.load(params) as PagingSource.LoadResult.Page
+                        assertEquals(2L, beforeHide.data.single { it.id == "mixed" }.songCount)
+                        assertTrue(repository.setEnabled(id, "b", false))
+                        playlistInvalidated.receive()
+                        val afterHide = dao.downloadedPlaylistsPaging(playlistQuery).load(params) as PagingSource.LoadResult.Page
+                        assertEquals(listOf("mixed" to 1L), afterHide.data.map { it.id to it.songCount })
+                        assertEquals(listOf("a"), discography.receive())
                         assertTrue(repository.setEnabled(id, "b", true))
                         assertEquals(setOf("a", "b"), discography.receive().toSet())
                         assertEquals(listOf("A", "B"), dao.letterBuckets(buckets).first().map { it.letter })

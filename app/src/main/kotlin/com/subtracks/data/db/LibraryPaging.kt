@@ -78,9 +78,7 @@ AND (:search = ''
 
 internal const val PLAYLISTS_FILTER_DOWNLOADED = """
 FROM playlists WHERE sourceId = :sourceId
-AND EXISTS (SELECT 1 FROM playlist_songs ps
-    JOIN song_downloads sd ON sd.sourceId = ps.sourceId AND sd.songId = ps.songId
-    WHERE ps.sourceId = playlists.sourceId AND ps.playlistId = playlists.id AND sd.status = 'Completed')
+AND $SEARCH_PLAYLIST_DOWNLOADED
 AND (:search = ''
     OR (length(:search) >= $SEARCH_MIN_LENGTH AND rowid IN (SELECT rowid FROM playlist_search
         WHERE playlist_search MATCH '"' || replace(:search, '"', '""') || '"'))
@@ -91,11 +89,7 @@ AND (:search = ''
 // playlist matches the songs its detail screen lists.
 internal const val PLAYLISTS_COLUMNS_DOWNLOADED = """
 playlists.sourceId, playlists.id, playlists.name, playlists.comment, playlists.coverArt,
-(SELECT COUNT(DISTINCT ps.songId)
-    FROM playlist_songs ps
-    JOIN song_downloads sd ON sd.sourceId = ps.sourceId AND sd.songId = ps.songId AND sd.status = 'Completed'
-    WHERE ps.sourceId = playlists.sourceId AND ps.playlistId = playlists.id
-) AS songCount,
+(SELECT COUNT(DISTINCT ps.songId) $VISIBLE_PLAYLIST_DOWNLOADS) AS songCount,
 playlists.created, playlists.changed, playlists.duration, playlists.owner, playlists.shared
 """
 

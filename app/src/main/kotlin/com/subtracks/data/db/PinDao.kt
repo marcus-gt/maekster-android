@@ -27,9 +27,7 @@ private const val PIN_DOWNLOADED =
     "AND ((pins.kind = 'Album' AND EXISTS (SELECT 1 FROM songs JOIN song_downloads sd " +
         "ON sd.sourceId = songs.sourceId AND sd.songId = songs.id AND sd.status = 'Completed' " +
         "WHERE songs.sourceId = pins.sourceId AND songs.albumId = pins.refId)) " +
-        "OR (pins.kind = 'Playlist' AND EXISTS (SELECT 1 FROM playlist_songs ps JOIN song_downloads sd " +
-        "ON sd.sourceId = ps.sourceId AND sd.songId = ps.songId AND sd.status = 'Completed' " +
-        "WHERE ps.sourceId = pins.sourceId AND ps.playlistId = pins.refId)) " +
+        "OR (pins.kind = 'Playlist' AND $SEARCH_PLAYLIST_DOWNLOADED) " +
         "OR (pins.kind = 'Artist' AND pins.refId IN (SELECT id FROM (" + DOWNLOADED_ARTIST_ROWS + ") " +
         "WHERE status = 'Completed'))) "
 

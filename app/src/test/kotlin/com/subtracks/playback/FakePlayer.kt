@@ -4,7 +4,7 @@ import com.subtracks.UiMessage
 import java.util.concurrent.CopyOnWriteArrayList
 
 class FakePlayerConnection(
-    private val handle: FakePlayerHandle,
+    private val handle: PlayerHandle,
 ) : PlayerConnection {
     @Volatile
     private var disconnected: (() -> Unit)? = null

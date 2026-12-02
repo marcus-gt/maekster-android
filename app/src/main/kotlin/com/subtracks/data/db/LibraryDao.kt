@@ -298,6 +298,7 @@ data class LibraryCounts(
     val albums: Long = 0,
     val songs: Long = 0,
     val playlists: Long = 0,
+    val hiddenDownloads: Long = 0,
 )
 
 @Dao
@@ -310,7 +311,9 @@ interface LibraryDao {
         "SELECT (SELECT COUNT(*) FROM artists WHERE sourceId = :sourceId) AS artists, " +
             "(SELECT COUNT(*) FROM albums WHERE sourceId = :sourceId) AS albums, " +
             "(SELECT COUNT(*) FROM songs WHERE sourceId = :sourceId) AS songs, " +
-            "(SELECT COUNT(*) FROM playlists WHERE sourceId = :sourceId) AS playlists",
+            "(SELECT COUNT(*) FROM playlists WHERE sourceId = :sourceId) AS playlists, " +
+            "(SELECT COUNT(*) FROM song_downloads d LEFT JOIN songs s ON s.sourceId = d.sourceId AND s.id = d.songId " +
+            "WHERE d.sourceId = :sourceId AND d.status = 'Completed' AND s.id IS NULL) AS hiddenDownloads",
     )
     fun libraryCounts(sourceId: Long): Flow<LibraryCounts>
 
@@ -953,7 +956,11 @@ interface LibraryDao {
     )
     fun downloadedArtistsPaging(query: RoomRawQuery): PagingSource<Int, Artist>
 
-    @RawQuery(observedEntities = [PlaylistSong::class, SongDownload::class, Playlist::class, PlaylistSearch::class, PlaylistUsage::class])
+    @RawQuery(
+        observedEntities = [
+            PlaylistSong::class, SongDownload::class, Playlist::class, PlaylistSearch::class, PlaylistUsage::class, VisibleSong::class,
+        ],
+    )
     fun downloadedPlaylistsPaging(query: RoomRawQuery): PagingSource<Int, Playlist>
 
     @Query("SELECT * FROM albums WHERE sourceId = :sourceId AND played IS NOT NULL ORDER BY played DESC, sortName COLLATE NOCASE, id")

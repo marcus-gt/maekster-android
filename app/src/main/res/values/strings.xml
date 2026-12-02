@@ -166,6 +166,7 @@
     <string name="settings_library_sync_name">Library sync</string>
     <string name="settings_library_contents">Library on this device</string>
     <string name="settings_library_counts">%1$s artists · %2$s albums · %3$s songs · %4$s playlists</string>
+    <string name="settings_hidden_downloads">Downloads in hidden libraries</string>
     <string name="settings_library_database">Database size</string>
     <string name="settings_library_sync_now">Sync library now</string>
     <string name="settings_library_syncing">Syncing…</string>
