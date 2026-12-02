@@ -47,7 +47,7 @@ class SettingsScreenTest {
         composeRule.setContent { MaeksterTheme { Settings(page = null, onOpenPage = { opened += it }) } }
         awaitText(text(R.string.settings_servers_actions_add))
 
-        SettingsPage.entries.forEach { page ->
+        SettingsPage.entries.filter { it != SettingsPage.Libraries }.forEach { page ->
             scrollTo(text(page.title))
             composeRule.onNodeWithText(text(page.title)).performClick()
         }

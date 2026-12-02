@@ -111,6 +111,8 @@ class Media3PlayerHandle(
                 ?.toString()
         }
 
+    override fun itemIds(): List<String> = (0 until controller.mediaItemCount).map { toQueueItem(controller.getMediaItemAt(it)).id }
+
     override fun replaceItem(
         index: Int,
         item: QueueItem,

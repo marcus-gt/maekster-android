@@ -117,6 +117,17 @@ class StorageSectionsTest {
         }
 
     @Test
+    fun storageShowsHiddenDownloadsOnTheirOwnLine() {
+        rule.setContent {
+            MaeksterTheme {
+                LibraryStorageRows(StorageUi(counts = LibraryCounts(hiddenDownloads = 2)), onSyncNow = {})
+            }
+        }
+        rule.onNodeWithText("Downloads in hidden libraries").assertExists()
+        rule.onNodeWithText("2").assertExists()
+    }
+
+    @Test
     fun clearingArtworkAsksFirstAndSyncingDisablesTheAction() {
         var clears = 0
         var syncs = 0

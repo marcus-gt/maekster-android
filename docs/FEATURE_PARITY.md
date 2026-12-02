@@ -1,5 +1,7 @@
 # mækster feature parity: iOS reference vs Android
 
+Android-only library selection lets users enable or disable individual server music folders in Settings. A disabled folder stays synced and keeps its downloads while its music is hidden from browsing and upcoming playback. See decision D21 in the [Android roadmap](ANDROID_ROADMAP.md#product-decisions).
+
 Audit date: 10 November 2026. iOS reference: `marcus-gt/Minidisc` `main` at `25a7d7fa`, cloned read-only at
 `../maekster-ios-reference`. Android: this repository at `11276c2e` (`main`).
 

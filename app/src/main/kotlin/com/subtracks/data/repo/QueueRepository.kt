@@ -211,6 +211,23 @@ data class QueueSnapshot(
 
     fun isAlbumContext(position: Long): Boolean = locate(position)?.first?.kind == QueueKind.Album
 
+    /** The combined position of the hidden song left to finish playing, or null when there is none. */
+    fun finishingPosition(): Long? {
+        var start = 0L
+        for (resolved in upNext) {
+            if (resolved.entry.kind == QueueKind.Finishing && resolved.length > 0L) return anchorPlay + 1 + start
+            start += resolved.length
+        }
+        start = 0L
+        for (resolved in entries) {
+            if (resolved.entry.kind == QueueKind.Finishing && resolved.length > 0L) {
+                return playContext(start)?.let(::combined)
+            }
+            start += resolved.length
+        }
+        return null
+    }
+
     /** Whether [position] plays a song autoplay appended after the original queue ran out. */
     fun isGenerated(position: Long): Boolean {
         val start = extensionStart ?: return false
@@ -482,6 +499,26 @@ private val queueKindResolvers =
                     limit: Int,
                 ) = dao.librarySongs(entry.sourceId, entry.refId, offset, limit)
             },
+        QueueKind.Finishing to
+            object : QueueKindResolver {
+                override suspend fun length(
+                    dao: com.subtracks.data.db.QueueDao,
+                    entry: QueueEntry,
+                ) = dao.finishingLength(entry.sourceId, entry.refId)
+
+                override suspend fun rows(
+                    dao: com.subtracks.data.db.QueueDao,
+                    entry: QueueEntry,
+                    offset: Long,
+                    limit: Int,
+                ) = dao.finishingSong(entry.sourceId, entry.refId, offset, limit)
+
+                override suspend fun rank(
+                    dao: com.subtracks.data.db.QueueDao,
+                    entry: QueueEntry,
+                    songId: String,
+                ) = if (entry.refId == songId && length(dao, entry) > 0) 0L else null
+            },
     )
 
 private fun resolverFor(kind: QueueKind): QueueKindResolver = queueKindResolvers.getValue(kind)
@@ -615,7 +652,7 @@ class QueueRepository(
                 null
             }
 
-            QueueKind.Library, QueueKind.Order -> {
+            QueueKind.Library, QueueKind.Order, QueueKind.Finishing -> {
                 null
             }
         }
@@ -767,6 +804,68 @@ class QueueRepository(
         return snapshot.playContext(flat)?.let { snapshot.combined(it) }
     }
 
+    /** The unshuffled context index of [songId]'s first occurrence, or null when no entry holds it. */
+    suspend fun contextIndexOf(
+        snapshot: QueueSnapshot,
+        songId: String,
+    ): Long? = flatIndexOf(snapshot.entries, songId)
+
+    /** Whether the mirror holds [songId] in a library that is turned off. */
+    suspend fun isHidden(
+        sourceId: Long,
+        songId: String,
+    ): Boolean = dao.isHidden(sourceId, songId) == true
+
+    /** The queue ordinal of the entry at playlist [position]: entries whose songs are hidden or missing don't count. */
+    suspend fun playlistOrdinal(
+        sourceId: Long,
+        playlistId: String,
+        position: Long,
+    ): Long = dao.playlistOrdinal(sourceId, playlistId, position)
+
+    /**
+     * Puts the playing song, whose library was just hidden, into the context at unshuffled index [flat] as a
+     * one-song Finishing entry, so it plays out at a real position.
+     */
+    suspend fun insertFinishing(
+        snapshot: QueueSnapshot,
+        flat: Long,
+        songId: String,
+    ) {
+        val sourceId =
+            snapshot.entries
+                .firstOrNull()
+                ?.entry
+                ?.sourceId ?: return
+        val finishing = ResolvedQueueEntry(finishingEntry(sourceId, songId), 1L)
+        write(insertEntry(snapshot.entries, flat.coerceIn(0, snapshot.contextSize), finishing).map { it.entry })
+    }
+
+    /** As [insertFinishing], for a playing up-next song: it goes to the front of the block. */
+    suspend fun insertFinishingUpNext(
+        snapshot: QueueSnapshot,
+        songId: String,
+    ) {
+        val sourceId = (snapshot.upNext.firstOrNull() ?: snapshot.entries.firstOrNull())?.entry?.sourceId ?: return
+        writeUpNext(listOf(finishingEntry(sourceId, songId)) + snapshot.upNext.map { it.entry })
+    }
+
+    /** Removes every Finishing entry; returns whether there was one. */
+    suspend fun dropFinishing(): Boolean {
+        val entries = dao.entries()
+        val upNext = dao.upNextEntries()
+        val context = entries.any { it.kind == QueueKind.Finishing }
+        val block = upNext.any { it.kind == QueueKind.Finishing }
+        if (context) write(entries.filter { it.kind != QueueKind.Finishing })
+        if (block) writeUpNext(upNext.filter { it.kind != QueueKind.Finishing }.map { it.toQueueEntry() })
+        return context || block
+    }
+
+    private fun finishingEntry(
+        sourceId: Long,
+        songId: String,
+    ) = QueueEntry(position = 0, sourceId = sourceId, kind = QueueKind.Finishing, refId = songId)
+
     suspend fun range(
         snapshot: QueueSnapshot,
         first: Long,
@@ -813,7 +912,9 @@ class QueueRepository(
                 }
                 require(batch.all { it.item.song.sourceId == sourceId }) { "A server playlist cannot contain another source's songs" }
                 check(snapshot.version == queueVersion.get()) { "Queue or library changed during playlist export" }
-                emit(batch.map { it.item.song.id })
+                // A song left to finish after its library was hidden is no longer part of the queue.
+                val kept = batch.filter { snapshot.locate(it.position)?.first?.kind != QueueKind.Finishing }
+                if (kept.isNotEmpty()) emit(kept.map { it.item.song.id })
                 position += count
             }
             check(snapshot.version == queueVersion.get()) { "Queue or library changed during playlist export" }
@@ -1389,7 +1490,7 @@ class QueueRepository(
             QueueKind.Downloaded -> OrderKey(row.song.id)
             QueueKind.Starred -> OrderKey(row.song.id)
             QueueKind.Library, QueueKind.Order -> OrderKey(row.song.id)
-            QueueKind.Song -> OrderKey(row.song.id)
+            QueueKind.Song, QueueKind.Finishing -> OrderKey(row.song.id)
         }
 
     private suspend fun keyedRows(

@@ -39,7 +39,7 @@ class InstantMix(
         val ranked =
             (if (online) fromServer(sourceId, seed) else null) ?: run {
                 from = From.Cache
-                inMirror(sourceId, dao.cachedSimilar(sourceId, seed.kind, seed.id), downloadedOnly)
+                dao.cachedSimilar(sourceId, seed.kind, seed.id, downloadedOnly)
             }
         val seedSong =
             (seed as? MixSeed.Song)?.id?.takeIf {
@@ -65,9 +65,16 @@ class InstantMix(
         seed: MixSeed,
     ): List<MixCandidate>? =
         try {
-            val known = inMirror(sourceId, similar.similar(sourceId, seed, REQUEST_COUNT), downloadedOnly = false)
+            val ids =
+                similar
+                    .similar(sourceId, seed, REQUEST_COUNT)
+                    .map { it.id }
+                    .distinct()
+                    .take(REQUEST_COUNT)
+            val mirrored = dao.mirroredCandidatesForCache(sourceId, ids).associateBy { it.id }
+            val known = ids.mapNotNull(mirrored::get)
             dao.replaceSimilar(sourceId, seed.kind, seed.id, known, now())
-            known
+            inMirror(sourceId, known, downloadedOnly = false)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Exception) {

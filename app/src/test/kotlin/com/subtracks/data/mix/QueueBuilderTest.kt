@@ -174,7 +174,7 @@ class QueueBuilderTest {
             songs.forEach { (id, genres) ->
                 genres.forEachIndexed { position, genre ->
                     connection.usePrepared(
-                        "INSERT INTO song_genres (sourceId, songId, position, genre) VALUES (?, ?, ?, ?)",
+                        "INSERT INTO library_song_genres (sourceId, songId, position, genre) VALUES (?, ?, ?, ?)",
                     ) {
                         it.bindLong(1, sourceId)
                         it.bindText(2, id)

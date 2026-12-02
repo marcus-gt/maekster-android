@@ -301,10 +301,10 @@ class LibraryRepositoryTest {
             )
             db.useWriterConnection { connection ->
                 listOf(
-                    "INSERT INTO album_release_types VALUES ($sourceId, 'al-0003', 0, 'album')",
-                    "INSERT INTO album_release_types VALUES ($sourceId, 'al-0003', 1, 'live')",
+                    "INSERT INTO library_album_release_types VALUES ($sourceId, 'al-0003', 0, 'album')",
+                    "INSERT INTO library_album_release_types VALUES ($sourceId, 'al-0003', 1, 'live')",
                     // Another artist's album: its types are not needed for this page.
-                    "INSERT INTO album_release_types VALUES ($sourceId, 'al-0002', 0, 'single')",
+                    "INSERT INTO library_album_release_types VALUES ($sourceId, 'al-0002', 0, 'single')",
                 ).forEach { sql -> connection.usePrepared(sql) { it.step() } }
             }
 

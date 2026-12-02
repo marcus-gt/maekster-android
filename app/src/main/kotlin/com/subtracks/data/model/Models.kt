@@ -70,7 +70,7 @@ data class ArtistRef(
 )
 
 @Entity(
-    tableName = "artists",
+    tableName = "library_artists",
     primaryKeys = ["sourceId", "id"],
     foreignKeys = [
         ForeignKey(
@@ -81,7 +81,7 @@ data class ArtistRef(
         ),
     ],
     indices = [
-        Index("sourceId"),
+        Index(name = "index_artists_sourceId", value = ["sourceId"]),
         Index(name = "index_artists_name", value = ["sourceId", "sortName", "id"]),
         Index(name = "index_artists_name_plain", value = ["sourceId", "name", "id"]),
         Index(
@@ -143,7 +143,7 @@ data class ArtistBio(
 )
 
 @Entity(
-    tableName = "albums",
+    tableName = "library_albums",
     primaryKeys = ["sourceId", "id"],
     foreignKeys = [
         ForeignKey(
@@ -154,8 +154,9 @@ data class ArtistBio(
         ),
     ],
     indices = [
-        Index("sourceId"),
-        Index("sourceId", "artistId"),
+        Index(name = "index_albums_sourceId", value = ["sourceId"]),
+        Index(name = "index_albums_sourceId_artistId", value = ["sourceId", "artistId"]),
+        Index(name = "index_albums_sourceId_libraryId", value = ["sourceId", "libraryId"]),
         Index(name = "index_albums_name", value = ["sourceId", "sortName", "id"]),
         Index(name = "index_albums_name_plain", value = ["sourceId", "name", "id"]),
         Index(name = "index_albums_artist", value = ["sourceId", "albumArtistSort", "year", "sortName", "id"]),
@@ -211,6 +212,7 @@ data class Album(
     // Synced into album_labels and album_release_types, in the server's order.
     @Ignore val labels: List<String> = emptyList(),
     @Ignore val releaseTypes: List<String> = emptyList(),
+    val libraryId: String? = null,
 ) {
     val artistRefs: List<ArtistRef>
         get() =
@@ -230,7 +232,7 @@ data class ArtistAlbums(
 }
 
 @Entity(
-    tableName = "discs",
+    tableName = "library_discs",
     primaryKeys = ["sourceId", "albumId", "disc"],
     foreignKeys = [
         ForeignKey(
@@ -240,7 +242,7 @@ data class ArtistAlbums(
             onDelete = ForeignKey.CASCADE,
         ),
     ],
-    indices = [Index("sourceId", "albumId")],
+    indices = [Index(name = "index_discs_sourceId_albumId", value = ["sourceId", "albumId"])],
 )
 data class Disc(
     val sourceId: Long,
@@ -316,7 +318,7 @@ data class PlaylistSong(
 )
 
 @Entity(
-    tableName = "songs",
+    tableName = "library_songs",
     primaryKeys = ["sourceId", "id"],
     foreignKeys = [
         ForeignKey(
@@ -327,7 +329,8 @@ data class PlaylistSong(
         ),
     ],
     indices = [
-        Index("sourceId", "artistId"),
+        Index(name = "index_songs_sourceId_artistId", value = ["sourceId", "artistId"]),
+        Index(name = "index_songs_sourceId_libraryId", value = ["sourceId", "libraryId"]),
         Index(
             name = "index_songs_sourceId_albumId_order",
             value = ["sourceId", "albumId", "disc", "track", "id"],
@@ -375,6 +378,7 @@ data class Song(
     val samplingRate: Long? = null,
     val channelCount: Long? = null,
     val year: Long? = null,
+    val libraryId: String? = null,
 ) {
     val artistRefs: List<ArtistRef>
         get() =
@@ -387,7 +391,7 @@ data class Song(
 }
 
 @Entity(
-    tableName = "song_genres",
+    tableName = "library_song_genres",
     primaryKeys = ["sourceId", "songId", "position"],
     foreignKeys = [
         ForeignKey(
@@ -397,7 +401,7 @@ data class Song(
             onDelete = ForeignKey.CASCADE,
         ),
     ],
-    indices = [Index("sourceId", "genre")],
+    indices = [Index(name = "index_song_genres_sourceId_genre", value = ["sourceId", "genre"])],
 )
 data class SongGenre(
     val sourceId: Long,
@@ -407,7 +411,7 @@ data class SongGenre(
 )
 
 @Entity(
-    tableName = "album_artists",
+    tableName = "library_album_artists",
     primaryKeys = ["sourceId", "albumId", "position"],
     foreignKeys = [
         ForeignKey(
@@ -417,7 +421,7 @@ data class SongGenre(
             onDelete = ForeignKey.CASCADE,
         ),
     ],
-    indices = [Index("sourceId", "artistId")],
+    indices = [Index(name = "index_album_artists_sourceId_artistId", value = ["sourceId", "artistId"])],
 )
 data class AlbumArtistRef(
     val sourceId: Long,
@@ -428,7 +432,7 @@ data class AlbumArtistRef(
 )
 
 @Entity(
-    tableName = "album_labels",
+    tableName = "library_album_labels",
     primaryKeys = ["sourceId", "albumId", "position"],
     foreignKeys = [
         ForeignKey(
@@ -438,7 +442,7 @@ data class AlbumArtistRef(
             onDelete = ForeignKey.CASCADE,
         ),
     ],
-    indices = [Index("sourceId", "name")],
+    indices = [Index(name = "index_album_labels_sourceId_name", value = ["sourceId", "name"])],
 )
 data class AlbumLabel(
     val sourceId: Long,
@@ -448,7 +452,7 @@ data class AlbumLabel(
 )
 
 @Entity(
-    tableName = "album_release_types",
+    tableName = "library_album_release_types",
     primaryKeys = ["sourceId", "albumId", "position"],
     foreignKeys = [
         ForeignKey(
@@ -467,7 +471,7 @@ data class AlbumReleaseType(
 )
 
 @Entity(
-    tableName = "song_artists",
+    tableName = "library_song_artists",
     primaryKeys = ["sourceId", "songId", "position"],
     foreignKeys = [
         ForeignKey(
@@ -477,7 +481,7 @@ data class AlbumReleaseType(
             onDelete = ForeignKey.CASCADE,
         ),
     ],
-    indices = [Index("sourceId", "artistId")],
+    indices = [Index(name = "index_song_artists_sourceId_artistId", value = ["sourceId", "artistId"])],
 )
 data class SongArtistRef(
     val sourceId: Long,
@@ -536,7 +540,9 @@ data class DiscKey(
 
 // Library is the Library's Songs list; its refId is an encoded SongListSpec (sort, filters, search).
 // Stored by name. ArtistAppearances: the artist page's Appears On (credited songs on other artists' albums).
-enum class QueueKind { Playlist, Album, Song, Artist, Genre, Downloaded, Starred, Library, ArtistAppearances, Order }
+// Finishing: the playing song after its library was hidden (refId is the song id); it is removed once playback
+// leaves it, so the song plays out without hidden songs staying in the queue (LIB-07).
+enum class QueueKind { Playlist, Album, Song, Artist, Genre, Downloaded, Starred, Library, ArtistAppearances, Order, Finishing }
 
 @Entity(
     tableName = "queue_entries",

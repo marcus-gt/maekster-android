@@ -4926,7 +4926,7 @@ class PlaybackControllerTest {
             db.useWriterConnection { connection ->
                 listOf("r1" to "Rock", "r2" to "Rock", "j1" to "Jazz").forEach { (songId, genre) ->
                     connection.usePrepared(
-                        "INSERT INTO song_genres (sourceId, songId, position, genre) VALUES (1, '$songId', 0, '$genre')",
+                        "INSERT INTO library_song_genres (sourceId, songId, position, genre) VALUES (1, '$songId', 0, '$genre')",
                     ) { it.step() }
                 }
             }

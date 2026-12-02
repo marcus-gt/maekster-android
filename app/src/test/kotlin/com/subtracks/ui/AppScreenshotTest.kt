@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -43,6 +44,7 @@ import com.subtracks.data.model.Artist
 import com.subtracks.data.model.ArtistAlbums
 import com.subtracks.data.model.CoverArtRef
 import com.subtracks.data.model.ListDownloadStatus
+import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.Playlist
 import com.subtracks.data.model.PlaylistSongItem
 import com.subtracks.data.model.Song
@@ -405,7 +407,24 @@ class AppScreenshotTest {
         composeRule.onRoot().captureRoboImage("src/test/screenshots/replay_gain_preamp.png")
     }
 
-    private fun setSettingsContent(page: SettingsPage? = null) {
+    @Test
+    fun librariesSettingsEntryRequiresMultipleFoldersFromTheActiveServer() {
+        val main = MusicFolder(1, "main", "Main", 0)
+        val archive = MusicFolder(1, "archive", "Archive", 1)
+        val folders = mutableStateOf(listOf(main, archive.copy(sourceId = 2)))
+        setSettingsContent(musicFolders = { folders.value })
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Application"))
+        composeRule.onAllNodesWithText("Libraries").assertCountEquals(0)
+
+        folders.value = listOf(main, archive)
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("Libraries"))
+        composeRule.onAllNodesWithText("Libraries").assertCountEquals(1)
+    }
+
+    private fun setSettingsContent(
+        page: SettingsPage? = null,
+        musicFolders: () -> List<MusicFolder> = { emptyList() },
+    ) {
         composeRule.setContent {
             MaeksterTheme {
                 SettingsScreen(
@@ -431,6 +450,7 @@ class AppScreenshotTest {
                     onShareLogs = {},
                     onBack = {},
                     page = page,
+                    musicFolders = musicFolders(),
                 )
             }
         }

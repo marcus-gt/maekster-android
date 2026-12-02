@@ -9,6 +9,7 @@ import com.subtracks.log.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
+import org.json.JSONArray
 
 /**
  * "New releases by artists in your library that you don't own", from MusicBrainz, as on iOS. Library artists are
@@ -71,7 +72,7 @@ class FreshReleases(
                             page.map { it.id },
                         ).groupBy({ it.artistId }, { NewReleaseMatching.normalisedTitle(it.name) })
                 val known = dao.names(sourceId, page.map { NewReleaseMatching.normalisedName(it.name) }).associateBy { it.name }
-                val followed = mutableMapOf<String, MutableSet<String>>()
+                val followed = mutableMapOf<String, FollowedArtist>()
                 for (artist in page) {
                     val name = NewReleaseMatching.normalisedName(artist.name)
                     val titles = owned[artist.id].orEmpty().toSet()
@@ -93,13 +94,15 @@ class FreshReleases(
                                 null
                             }
                         }
-                    if (mbid != null && mbid !in SPECIAL_PURPOSE_IDS) followed.getOrPut(mbid) { mutableSetOf() } += titles
+                    if (mbid != null && mbid !in SPECIAL_PURPOSE_IDS) {
+                        followed.getOrPut(mbid, ::FollowedArtist).add(artist.id, titles)
+                    }
                 }
                 search.add(followed, musicBrainz.releaseGroups(followed.keys.toList(), from, today))
             }
             if (!publish(sourceId, search, started, isCurrent)) return true
 
-            val resolved = mutableMapOf<String, MutableSet<String>>()
+            val resolved = mutableMapOf<String, FollowedArtist>()
             for ((artist, titles) in toLookUp) {
                 val mbid =
                     try {
@@ -112,7 +115,9 @@ class FreshReleases(
                         continue
                     }
                 dao.setName(MusicBrainzName(sourceId, NewReleaseMatching.normalisedName(artist.name), mbid, started))
-                if (mbid != null && mbid !in SPECIAL_PURPOSE_IDS) resolved.getOrPut(mbid) { mutableSetOf() } += titles
+                if (mbid != null && mbid !in SPECIAL_PURPOSE_IDS) {
+                    resolved.getOrPut(mbid, ::FollowedArtist).add(artist.id, titles)
+                }
             }
             if (resolved.isEmpty()) return true
             for (batch in resolved.keys.chunked(MusicBrainz.ARTISTS_PER_SEARCH)) {
@@ -142,11 +147,25 @@ class FreshReleases(
                     artistName = group.creditName,
                     firstReleaseDate = group.firstReleaseDate,
                     typeLabel = NewReleaseMatching.typeLabel(group.primaryType, group.secondaryTypes),
+                    localArtistIds = JSONArray(search.localArtistIds(group)).toString(),
                 )
             }
         dao.publish(sourceId, releases, FreshReleaseState(sourceId, refreshedAt, refreshedAt))
         Log.i(TAG, "${releases.size} fresh releases")
         return true
+    }
+
+    private class FollowedArtist {
+        val ids = mutableSetOf<String>()
+        val titles = mutableSetOf<String>()
+
+        fun add(
+            id: String,
+            ownedTitles: Set<String>,
+        ) {
+            ids += id
+            titles += ownedTitles
+        }
     }
 
     /**
@@ -158,9 +177,12 @@ class FreshReleases(
     ) {
         private val found = linkedMapOf<String, MbReleaseGroup>()
         private val owned = mutableSetOf<String>()
+        private val localArtists = mutableMapOf<String, MutableSet<String>>()
+
+        fun localArtistIds(group: MbReleaseGroup): Set<String> = localArtists.getValue(group.id)
 
         fun add(
-            followed: Map<String, Set<String>>,
+            followed: Map<String, FollowedArtist>,
             groups: List<MbReleaseGroup>,
         ) {
             for (group in groups) {
@@ -168,7 +190,9 @@ class FreshReleases(
                 val credited = group.credits.map { it.artistId.lowercase() }.filter { it in followed }
                 if (credited.isEmpty()) continue
                 val title = NewReleaseMatching.normalisedTitle(group.title)
-                if (credited.any { title in followed.getValue(it) }) owned += group.id
+                if (credited.any { title in followed.getValue(it).titles }) owned += group.id
+                val ids = localArtists.getOrPut(group.id) { mutableSetOf() }
+                credited.forEach { ids += followed.getValue(it).ids }
                 found.putIfAbsent(group.id, group)
             }
         }

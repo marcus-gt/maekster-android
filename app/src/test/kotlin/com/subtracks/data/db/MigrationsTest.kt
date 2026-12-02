@@ -28,6 +28,47 @@ class MigrationsTest {
             .sorted()
 
     @Test
+    fun libraryTagMigrationKeepsExistingMetadataUntagged() =
+        runTest {
+            driver.open(":memory:").use { connection ->
+                applySchema(connection, 66)
+                connection.execSQL("INSERT INTO sources (id, name, address, isActive, createdAt) VALUES (1, 's', 'http://s', 1, 0)")
+                connection.execSQL("INSERT INTO albums (sourceId, id, name, created, songCount) VALUES (1, 'a', 'Album', 0, 1)")
+                connection.execSQL("INSERT INTO songs (sourceId, id, title, albumId) VALUES (1, 's', 'Song', 'a')")
+
+                MIGRATION_66_67.migrate(connection)
+
+                assertEquals(1L, long(connection, "SELECT COUNT(*) FROM albums WHERE id = 'a' AND libraryId IS NULL"))
+                assertEquals(1L, long(connection, "SELECT COUNT(*) FROM songs WHERE albumId = 'a' AND libraryId IS NULL"))
+                assertEquals(0L, long(connection, "SELECT COUNT(*) FROM artist_libraries"))
+            }
+        }
+
+    @Test
+    fun musicFolderMigrationPreservesSourcesAndCascadesPerServer() =
+        runTest {
+            driver.open(":memory:").use { connection ->
+                applySchema(connection, 65)
+                connection.execSQL("PRAGMA foreign_keys = ON")
+                connection.execSQL(
+                    "INSERT INTO sources (id, name, address, isActive, createdAt) " +
+                        "VALUES (1, 'first', 'http://first', 1, 0), (2, 'second', 'http://second', 0, 0)",
+                )
+                MIGRATION_65_66.migrate(connection)
+                assertEquals(2L, long(connection, "SELECT COUNT(*) FROM sources"))
+                assertEquals(0L, long(connection, "SELECT COUNT(*) FROM music_folders"))
+                connection.execSQL(
+                    "INSERT INTO music_folders (sourceId, id, name, position) " +
+                        "VALUES (1, '0', 'Main', 0), (2, '0', 'Other', 0)",
+                )
+                assertEquals(2L, long(connection, "SELECT COUNT(*) FROM music_folders WHERE enabled = 1"))
+                connection.execSQL("DELETE FROM sources WHERE id = 1")
+                assertEquals(0L, long(connection, "SELECT COUNT(*) FROM music_folders WHERE sourceId = 1"))
+                assertEquals(1L, long(connection, "SELECT COUNT(*) FROM music_folders WHERE sourceId = 2"))
+            }
+        }
+
+    @Test
     fun sourceLabelMigrationKeepsTheExistingPlaybackCursor() =
         runTest {
             driver.open(":memory:").use { connection ->
@@ -254,6 +295,29 @@ class MigrationsTest {
                     applySchema(expected, versions.last())
                     assertEquals(schemaShape(expected), schemaShape(migrated))
                 }
+            }
+        }
+
+    @Test
+    fun theMigrationChainCreatesViewsRoomAcceptsVerbatim() =
+        runTest {
+            driver.open(":memory:").use { migrated ->
+                applySchema(migrated, versions.first())
+                MIGRATIONS.sortedBy { it.startVersion }.forEach { it.migrate(migrated) }
+
+                val views = readSchema(versions.last()).getJSONObject("database").optJSONArray("views")
+                val expected =
+                    (0 until (views?.length() ?: 0)).associate { i ->
+                        val view = checkNotNull(views).getJSONObject(i)
+                        val name = view.getString("viewName")
+                        name to view.getString("createSql").replace("\${VIEW_NAME}", name)
+                    }
+                val actual = mutableMapOf<String, String>()
+                migrated.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'view'").use { statement ->
+                    while (statement.step()) actual[statement.getText(0)] = statement.getText(1)
+                }
+                assertTrue(expected.isNotEmpty())
+                assertEquals(expected, actual)
             }
         }
 
@@ -515,19 +579,19 @@ class MigrationsTest {
     fun theFreshDatabaseCallbackOptimizesTheArtistSearchTriggers() =
         runTest {
             driver.open(":memory:").use { connection ->
-                applySchema(connection, 36)
+                applySchema(connection, versions.last())
                 connection.execSQL(
                     "INSERT INTO sources (id, name, address, isActive, createdAt) VALUES (1, 's', 'http://x', 1, 0)",
                 )
                 connection.execSQL(
-                    "INSERT INTO artists (sourceId, id, name, albumCount, starred) " +
+                    "INSERT INTO library_artists (sourceId, id, name, albumCount, starred) " +
                         "VALUES (1, 'ar1', 'Artist', 0, NULL)",
                 )
 
                 ArtistSearchTriggerOptimization.onOpen(connection)
                 assertTrue(artistSearchTriggersOptimized(connection))
                 val before = long(connection, "SELECT total_changes()")
-                connection.execSQL("UPDATE artists SET coverArts = 'a' WHERE id = 'ar1'")
+                connection.execSQL("UPDATE library_artists SET coverArts = 'a' WHERE id = 'ar1'")
 
                 assertEquals(before + 1, long(connection, "SELECT total_changes()"))
             }
@@ -814,9 +878,9 @@ class MigrationsTest {
             val entity = entities.getJSONObject(index)
             val name = entity.getString("tableName")
             connection.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", name))
-            val indices = entity.optJSONArray("indices") ?: continue
-            for (i in 0 until indices.length()) {
-                connection.execSQL(indices.getJSONObject(i).getString("createSql").replace("\${TABLE_NAME}", name))
+            val indices = entity.optJSONArray("indices")
+            for (i in 0 until (indices?.length() ?: 0)) {
+                connection.execSQL(checkNotNull(indices).getJSONObject(i).getString("createSql").replace("\${TABLE_NAME}", name))
             }
             val triggers = entity.optJSONArray("contentSyncTriggers") ?: continue
             for (i in 0 until triggers.length()) {
@@ -824,6 +888,67 @@ class MigrationsTest {
             }
         }
     }
+
+    @Test
+    fun visibilityMigrationKeepsDownloadsAndRebuildsSearch() =
+        runTest {
+            driver.open(":memory:").use { connection ->
+                applySchema(connection, 67)
+                connection.execSQL("PRAGMA foreign_keys = ON")
+                connection.execSQL("INSERT INTO sources (id, name, address, isActive, createdAt) VALUES (1, 's', 'http://s', 1, 0)")
+                connection.execSQL("INSERT INTO music_folders VALUES (1, 'b', 'B', 0, 0)")
+                connection.execSQL(
+                    "INSERT INTO albums (sourceId, id, name, created, songCount, libraryId) VALUES (1, 'a', 'Album', 0, 1, 'b')",
+                )
+                connection.execSQL("INSERT INTO songs (sourceId, id, title, albumId, libraryId) VALUES (1, 's', 'Track', 'a', 'b')")
+                connection.execSQL("INSERT INTO song_downloads (sourceId, songId, status) VALUES (1, 's', 'Completed')")
+                val rowId = long(connection, "SELECT rowid FROM songs")
+
+                MIGRATION_67_68.migrate(connection)
+
+                assertEquals(0L, long(connection, "SELECT COUNT(*) FROM songs"))
+                assertEquals(1L, long(connection, "SELECT COUNT(*) FROM song_downloads"))
+                connection.execSQL("UPDATE music_folders SET enabled = 1")
+                assertEquals(rowId, long(connection, "SELECT rowid FROM songs"))
+                assertEquals(rowId, long(connection, "SELECT rowid FROM song_search WHERE song_search MATCH 'Track'"))
+                connection.execSQL("UPDATE library_songs SET title = 'Updated'")
+                assertEquals(rowId, long(connection, "SELECT rowid FROM song_search WHERE song_search MATCH 'Updated'"))
+                connection.execSQL("DELETE FROM library_songs")
+                assertEquals(0L, long(connection, "SELECT COUNT(*) FROM song_search WHERE song_search MATCH 'Updated'"))
+                assertEquals(0L, long(connection, "SELECT COUNT(*) FROM song_downloads"))
+            }
+        }
+
+    @Test
+    fun artistVisibilityMigrationRebuildsSearchAndRefreshesDisabledSourceAggregates() =
+        runTest {
+            driver.open(":memory:").use { connection ->
+                applySchema(connection, 67)
+                connection.execSQL("INSERT INTO sources (id, name, address, isActive, createdAt) VALUES (1, 's', 'http://s', 1, 0)")
+                connection.execSQL("INSERT INTO music_folders VALUES (1, 'a', 'A', 0, 1), (1, 'b', 'B', 1, 0)")
+                connection.execSQL(
+                    "INSERT INTO artists (sourceId, id, name, albumCount) VALUES (1, 'shared', 'Shared', 2), (1, 'hidden', 'Hidden', 1)",
+                )
+                connection.execSQL(
+                    "INSERT INTO albums (sourceId, id, name, artistId, created, songCount, libraryId) " +
+                        "VALUES (1, 'a', 'A', 'shared', 0, 1, 'a'), (1, 'b', 'B', 'shared', 0, 1, 'b')",
+                )
+                connection.execSQL("INSERT INTO song_artists VALUES (1, 's', 0, 'hidden', 'Hidden')")
+                connection.execSQL("INSERT INTO songs (sourceId, id, title, albumId, libraryId) VALUES (1, 's', 'Track', 'b', 'b')")
+                val rowId = long(connection, "SELECT rowid FROM artists WHERE id = 'shared'")
+
+                MIGRATION_67_68.migrate(connection)
+                MIGRATION_68_69.migrate(connection)
+
+                assertEquals(1L, long(connection, "SELECT COUNT(*) FROM artists"))
+                assertEquals(1L, long(connection, "SELECT albumCount FROM artists WHERE id = 'shared'"))
+                assertEquals(rowId, long(connection, "SELECT rowid FROM artist_search WHERE artist_search MATCH 'Shared'"))
+                connection.execSQL("UPDATE library_artists SET name = 'Updated' WHERE id = 'shared'")
+                assertEquals(rowId, long(connection, "SELECT rowid FROM artist_search WHERE artist_search MATCH 'Updated'"))
+                connection.execSQL("UPDATE music_folders SET enabled = 1 WHERE id = 'b'")
+                assertEquals(2L, long(connection, "SELECT COUNT(*) FROM artists"))
+            }
+        }
 
     private fun readSchema(version: Int): JSONObject = JSONObject(File(schemaDirectory, "$version.json").readText())
 

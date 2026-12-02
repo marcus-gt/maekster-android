@@ -6,6 +6,7 @@ import com.subtracks.data.db.MixCandidate
 import com.subtracks.data.db.SubtracksDatabase
 import com.subtracks.data.db.createTestDatabase
 import com.subtracks.data.model.DownloadStatus
+import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.Song
 import com.subtracks.data.model.SongDownload
 import com.subtracks.data.model.Source
@@ -58,7 +59,7 @@ class InstantMixTest {
             db.useWriterConnection { connection ->
                 listOf("seed", "same-genre").forEach { id ->
                     connection.usePrepared(
-                        "INSERT INTO song_genres (sourceId, songId, position, genre) VALUES ($sourceId, '$id', 0, 'Dub')",
+                        "INSERT INTO library_song_genres (sourceId, songId, position, genre) VALUES ($sourceId, '$id', 0, 'Dub')",
                     ) {
                         it.step()
                     }
@@ -98,6 +99,23 @@ class InstantMixTest {
             assertEquals(InstantMix.From.Server, result.from)
             assertEquals(listOf("seed", "x1", "x3"), result.songIds)
             assertEquals(listOf("x1", "seed", "x3"), db.mixDao().cachedSimilar(sourceId, "song", "seed").map { it.id })
+        }
+
+    @Test
+    fun disabledLibraryIsExcludedFromTheMixAndReturnsFromCacheAfterEnable() =
+        runTest {
+            val folders = db.musicFolderDao()
+            folders.reconcile(sourceId, listOf(MusicFolder(sourceId, "a", "A", 0), MusicFolder(sourceId, "b", "B", 1)))
+            db.libraryDao().upsertSongs(listOf(song("seed", "a-seed").copy(libraryId = "a"), song("x3", "a2").copy(libraryId = "b")))
+            folders.setEnabled(sourceId, "b", false)
+            answer = { listOf(MixCandidate("x1", "a1"), MixCandidate("x3", "a2")) }
+
+            assertEquals(listOf("seed", "x1"), mix().build(sourceId, MixSeed.Song("seed"), online = true).songIds)
+            assertEquals(listOf("x1"), db.mixDao().cachedSimilar(sourceId, "song", "seed").map { it.id })
+            folders.setEnabled(sourceId, "b", true)
+            answer = { throw IOException("unreachable") }
+
+            assertEquals(listOf("seed", "x1", "x3"), mix().build(sourceId, MixSeed.Song("seed"), online = true).songIds)
         }
 
     @Test

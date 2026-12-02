@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Remove
@@ -83,6 +84,7 @@ import com.subtracks.UiMessage
 import com.subtracks.UiMessages
 import com.subtracks.data.listenbrainz.ListenBrainzState
 import com.subtracks.data.lyrics.LyricsSource
+import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.Source
 import com.subtracks.data.prefs.DEFAULT_SYNC_INTERVAL_MINUTES
 import com.subtracks.data.prefs.DiscoverLayout
@@ -119,6 +121,7 @@ enum class SettingsPage(
     @param:StringRes val summary: Int,
     val icon: ImageVector,
 ) {
+    Libraries(R.string.settings_libraries_title, R.string.settings_libraries_summary, Icons.Rounded.LibraryMusic),
     Application(R.string.settings_application_name, R.string.settings_application_summary, Icons.Rounded.Palette),
     Playback(R.string.settings_music_name, R.string.settings_playback_summary, Icons.Rounded.PlayCircle),
     Storage(R.string.settings_storage_name, R.string.settings_storage_summary, Icons.Rounded.Storage),
@@ -162,6 +165,8 @@ fun SettingsRoute(
     listenBrainzViewModel: ListenBrainzSettingsViewModel = koinViewModel(),
     uiMessages: UiMessages = koinInject(),
 ) {
+    val librariesViewModel: LibrariesSettingsViewModel = koinViewModel()
+    val folders by librariesViewModel.folders.collectAsStateWithLifecycle()
     val storage by storageViewModel.ui.collectAsStateWithLifecycle()
     val listenBrainz by listenBrainzViewModel.state.collectAsStateWithLifecycle()
     val sources by viewModel.sources.collectAsStateWithLifecycle()
@@ -272,6 +277,7 @@ fun SettingsRoute(
         onClearArtwork = storageViewModel::clearArtwork,
         onSyncNow = storageViewModel::syncNow,
         listenBrainz = listenBrainz,
+        musicFolders = folders,
     )
 }
 
@@ -344,6 +350,7 @@ fun SettingsScreen(
     onClearArtwork: () -> Unit = {},
     onSyncNow: () -> Unit = {},
     listenBrainz: ListenBrainzState = ListenBrainzState(),
+    musicFolders: List<MusicFolder> = emptyList(),
 ) {
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
     DismissOnRequest(dismissals) { dialog = null }
@@ -378,9 +385,14 @@ fun SettingsScreen(
                         onEditServer = onEditServer,
                         onAddServer = onAddServer,
                         onOpenPage = onOpenPage,
+                        showLibraries = musicFolders.count { it.sourceId == activeSourceId } > 1,
                         onOpenLicenses = onOpenLicenses,
                         onOpenHomepage = { runCatching { uriHandler.openUri(PROJECT_HOMEPAGE) } },
                     )
+                }
+
+                SettingsPage.Libraries -> {
+                    Unit
                 }
 
                 SettingsPage.Application -> {
@@ -759,6 +771,7 @@ private fun LazyListScope.rootItems(
     onOpenPage: (SettingsPage) -> Unit,
     onOpenLicenses: () -> Unit,
     onOpenHomepage: () -> Unit,
+    showLibraries: Boolean,
 ) {
     item { SectionHeader(stringResource(R.string.settings_servers_name)) }
     items(sources.size, key = { sources[it].id }) { index ->
@@ -803,7 +816,7 @@ private fun LazyListScope.rootItems(
         }
     }
     item { Spacer(Modifier.height(MaeksterSpacing.s)) }
-    items(SettingsPage.entries, key = { it.name }) { page ->
+    items(SettingsPage.entries.filter { it != SettingsPage.Libraries || showLibraries }, key = { it.name }) { page ->
         ListItem(
             headlineContent = { Text(stringResource(page.title)) },
             supportingContent = { Text(stringResource(page.summary)) },

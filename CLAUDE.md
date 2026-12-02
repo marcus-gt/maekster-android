@@ -110,6 +110,12 @@ roadmap for slice order and GitHub links. Take the explicitly assigned slice, re
 `docs/handoffs/UX-<number>-<topic>.md` when handing it back. Use the umbrella issue for screenshots
 and shared design context. The roadmap links the starter handoff for the first slice.
 
+### Library selection track
+
+A separate track lets users turn server libraries on and off (parent #74, slices LIB-01 to LIB-09, branch
+`feature/library-selection`). Its [roadmap table](docs/ANDROID_ROADMAP.md#post-m4--library-selection-server-libraries-on-and-off)
+is the tracker. Start from the [starter handoff](docs/handoffs/LIB-library-selection-starter.md).
+
 ### Current release-readiness handoff
 
 Milestone 4 is limited to M4.8 GrapheneOS, M4.10 background reliability, M4.9 core accessibility,

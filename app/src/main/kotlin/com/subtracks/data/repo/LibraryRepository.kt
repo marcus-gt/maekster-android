@@ -672,6 +672,28 @@ class LibraryRepository(
         downloaded: Boolean,
     ): Flow<ListTotals> = db.libraryDao().playlistTotals(sourceId, playlistId, downloaded)
 
+    /** How many of the playlist's entries belong to libraries that are turned off. */
+    fun playlistHiddenCount(
+        sourceId: Long,
+        playlistId: String,
+    ): Flow<Int> = db.libraryDao().playlistHiddenCount(sourceId, playlistId)
+
+    /**
+     * The server position of the shown entry one step from [position] ([step] -1 is up, 1 is down), skipping
+     * entries of hidden libraries, or null when there is none.
+     */
+    suspend fun shownPlaylistNeighbour(
+        sourceId: Long,
+        playlistId: String,
+        position: Long,
+        step: Int,
+    ): Long? =
+        if (step < 0) {
+            db.libraryDao().previousShownPlaylistPosition(sourceId, playlistId, position)
+        } else {
+            db.libraryDao().nextShownPlaylistPosition(sourceId, playlistId, position)
+        }
+
     /** How many artists, albums, songs and playlists the mirror holds for [sourceId]. */
     fun libraryCounts(sourceId: Long): Flow<LibraryCounts> = db.libraryDao().libraryCounts(sourceId)
 

@@ -25,7 +25,19 @@ data class OwnedAlbum(
 
 @Dao
 interface FreshReleaseDao {
-    @Query("SELECT * FROM fresh_releases WHERE sourceId = :sourceId ORDER BY position")
+    @Query(
+        """
+        SELECT cached.* FROM fresh_releases cached WHERE cached.sourceId = :sourceId
+          AND (
+              EXISTS (SELECT 1 FROM albums WHERE albums.sourceId = cached.sourceId
+                      AND albums.artistId IN (SELECT value FROM json_each(cached.localArtistIds)))
+              OR (cached.localArtistIds = '[]' AND NOT EXISTS (
+                  SELECT 1 FROM music_folders WHERE sourceId = :sourceId AND enabled = 0
+              ))
+          )
+        ORDER BY cached.position
+        """,
+    )
     fun releases(sourceId: Long): Flow<List<FreshRelease>>
 
     @Query("SELECT * FROM fresh_release_state WHERE sourceId = :sourceId")

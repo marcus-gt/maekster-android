@@ -76,6 +76,12 @@ class PlaylistDetailViewModel(
             .flatMapLatest { (id, offline) -> libraryRepository.playlistTotals(id, playlistId, offline) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /** Entries the page leaves out because their library is turned off. */
+    val hiddenCount: StateFlow<Int> =
+        sourceId
+            .flatMapLatest { libraryRepository.playlistHiddenCount(it, playlistId) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     val downloads: StateFlow<Map<String, SongDownload>> =
         downloadRepository.states()
 
@@ -108,13 +114,18 @@ class PlaylistDetailViewModel(
 
     fun dismissMoveError() = mover.dismissFailure()
 
+    /** Moves the entry past its shown neighbour, so entries of hidden libraries never swallow the step. */
     fun moveFromPlaylist(
         target: com.subtracks.ui.components.MenuTarget.Song,
         offset: Int,
     ) {
         if (offset !in listOf(-1, 1)) return
         val position = target.playlistPosition ?: return
-        moveToPosition(target, position + offset)
+        viewModelScope.launch {
+            val destination =
+                libraryRepository.shownPlaylistNeighbour(target.song.sourceId, playlistId, position, offset) ?: return@launch
+            moveToPosition(target, destination)
+        }
     }
 
     fun moveToPosition(

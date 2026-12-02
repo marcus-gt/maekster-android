@@ -71,6 +71,9 @@ interface PlayerHandle {
     /** The resolved URI of each item in the current window, in window order. */
     fun itemUris(): List<String?> = emptyList()
 
+    /** The song id of each item in the current window, in window order. */
+    fun itemIds(): List<String>
+
     /** Rebuilds one window item in place, without re-preparing the playing one. */
     fun replaceItem(
         index: Int,

@@ -1,6 +1,8 @@
 package com.subtracks.data.sync
 
+import androidx.room3.useWriterConnection
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtracks.data.db.SubtracksDatabase
 import com.subtracks.data.db.createTestDatabase
 import com.subtracks.data.model.Source
 import com.subtracks.data.source.subsonic.SubsonicClient
@@ -29,6 +31,14 @@ class PruneSyncIntegrationTest {
                 db.sourcesDao().upsertSource(
                     Source(id = 1, name = "prune", address = baseUrl, isActive = true, createdAt = 0),
                 )
+                val requests = mutableListOf<String>()
+                val http =
+                    OkHttpClient
+                        .Builder()
+                        .addInterceptor { chain ->
+                            requests.add(chain.request().url.encodedPath)
+                            chain.proceed(chain.request())
+                        }.build()
                 val source =
                     SubsonicSource(
                         1,
@@ -37,7 +47,7 @@ class PruneSyncIntegrationTest {
                             username = "admin",
                             password = "password",
                             useTokenAuth = false,
-                            http = OkHttpClient(),
+                            http = http,
                         ),
                     )
 
@@ -46,6 +56,18 @@ class PruneSyncIntegrationTest {
                 assertEquals(1, library.artistIds(1).size)
                 assertEquals(2, library.albumIds(1).size)
                 assertEquals(8, library.songIdsAfter(1, "", 1000).size)
+                assertEquals(2, count(db, "SELECT COUNT(DISTINCT libraryId) FROM albums"))
+                assertEquals(
+                    8,
+                    count(
+                        db,
+                        "SELECT COUNT(*) FROM songs s JOIN albums a USING (sourceId) WHERE s.albumId = a.id AND s.libraryId = a.libraryId",
+                    ),
+                )
+                assertEquals(2, count(db, "SELECT COUNT(*) FROM artist_libraries"))
+                assertEquals(2, requests.count { it.endsWith("/getAlbumList2.view") })
+                assertEquals(3, requests.count { it.endsWith("/search3.view") })
+                println("Two-library Navidrome cold sync requests: ${requests.size} (${requests.groupingBy { it }.eachCount()})")
 
                 removed.deleteRecursively()
                 rescan(baseUrl)
@@ -54,8 +76,20 @@ class PruneSyncIntegrationTest {
                 assertEquals(1, library.artistIds(1).size)
                 assertEquals(1, library.albumIds(1).size)
                 assertEquals(4, library.songIdsAfter(1, "", 1000).size)
+                assertEquals(1, count(db, "SELECT COUNT(*) FROM artist_libraries"))
             } finally {
                 db.close()
+            }
+        }
+
+    private suspend fun count(
+        db: SubtracksDatabase,
+        sql: String,
+    ): Int =
+        db.useWriterConnection { connection ->
+            connection.usePrepared(sql) { rows ->
+                check(rows.step())
+                rows.getLong(0).toInt()
             }
         }
 

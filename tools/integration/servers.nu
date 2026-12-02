@@ -167,10 +167,12 @@ export def start-prune [work: string] {
     let dir = ($work | path join "prune")
     let music = ($dir | path join "music")
     mkdir ($dir | path join "data")
-    mkdir $music
-    for m in ($MUSIC | first 2) {
-        ^cp -r $"((pwd) | path join $LIB)/($m.id)" $music
-    }
+    let archive = ($dir | path join "archive")
+    mkdir $music $archive
+    let main_album = ($MUSIC | get 0.id)
+    let archive_album = ($MUSIC | get 1.id)
+    ^cp -r ((pwd) | path join $LIB $main_album) $music
+    ^cp -r ((pwd) | path join $LIB $archive_album) $archive
 
     let daemon = (job spawn { ^navidrome --address 127.0.0.1 --port $PRUNE_PORT --musicfolder $music --datafolder ($dir | path join "data") --loglevel warn out+err> ($dir | path join "navidrome.log") })
     let ready = (try {
@@ -178,6 +180,19 @@ export def start-prune [work: string] {
             try { http get -m 2sec $"http://127.0.0.1:($PRUNE_PORT)/rest/ping.view?u=x&p=x&v=1.16.1&c=test" | ignore; true } catch { null }
         }
         http post -m 10sec -t application/json $"http://127.0.0.1:($PRUNE_PORT)/auth/createAdmin" { username: "admin", password: "password" } | ignore
+        let root = $"http://127.0.0.1:($PRUNE_PORT)"
+        let credentials = { username: "admin", password: "password" }
+        let token = (http post -m 10sec -t application/json $"($root)/auth/login" $credentials | get token)
+        http post -m 10sec -H { X-ND-Authorization: $"Bearer ($token)" } -t application/json $"($root)/api/library" { name: "Archive", path: $archive } | ignore
+        poll "prune libraries" {||
+            let folders = (sub-get $"($root)/" "admin" "password" "getMusicFolders" | get musicFolders.musicFolder)
+            if (($folders | length) != 2) { return null }
+            let ready = ($folders | all {|folder|
+                let albums = (sub-get $"($root)/" "admin" "password" "getAlbumList2" [["type" "newest"] ["musicFolderId" ($folder.id | into string)]] | get -o albumList2.album | default [])
+                ($albums | length) == 1
+            })
+            if $ready { true } else { null }
+        }
         poll "prune library" {||
             let albums = (try {
                 http get -m 5sec $"http://127.0.0.1:($PRUNE_PORT)/rest/getAlbumList2.view?u=admin&p=password&v=1.16.1&c=test&f=json&type=newest&size=500"

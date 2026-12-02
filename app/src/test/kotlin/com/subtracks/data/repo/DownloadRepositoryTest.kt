@@ -20,6 +20,7 @@ import com.subtracks.data.model.DownloadError
 import com.subtracks.data.model.DownloadList
 import com.subtracks.data.model.DownloadStatus
 import com.subtracks.data.model.ListDownloadStatus
+import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.Playlist
 import com.subtracks.data.model.PlaylistSong
 import com.subtracks.data.model.Song
@@ -396,6 +397,24 @@ class DownloadRepositoryTest {
             runBlocking { repository.reconcile() }
 
             assertFalse(file(1, "orphan").exists())
+        }
+
+    @Test
+    fun reconcilingKeepsTheAudioFileOfADisabledLibrary() =
+        runBlocking {
+            seedLibrary()
+            val dao = db.libraryDao()
+            dao.upsertSongs(listOf(checkNotNull(dao.songOnce(1, "s1")).copy(libraryId = "archive")))
+            db.musicFolderDao().reconcile(1, listOf(MusicFolder(1, "main", "Main", 0), MusicFolder(1, "archive", "Archive", 1)))
+            db.downloadDao().upsert(SongDownload(1, "s1", DownloadStatus.Completed))
+            writeFile(1, "s1", "audio")
+
+            assertTrue(MusicFolderRepository(db).setEnabled(1, "archive", false))
+            repository.reconcile()
+
+            assertNull(dao.songOnce(1, "s1"))
+            assertEquals(DownloadStatus.Completed, row(1, "s1")?.status)
+            assertEquals("audio", file(1, "s1").readText())
         }
 
     @Test

@@ -157,7 +157,7 @@ class SmartShuffleTest {
         db.useWriterConnection { connection ->
             listOf("played", "genre-1").forEach { songId ->
                 connection.usePrepared(
-                    "INSERT INTO song_genres (sourceId, songId, position, genre) VALUES ($sourceId, '$songId', 0, 'Jazz')",
+                    "INSERT INTO library_song_genres (sourceId, songId, position, genre) VALUES ($sourceId, '$songId', 0, 'Jazz')",
                 ) { it.step() }
             }
         }

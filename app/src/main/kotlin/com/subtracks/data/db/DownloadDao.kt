@@ -80,8 +80,11 @@ interface DownloadDao {
     @Query("SELECT * FROM download_collections WHERE sourceId = :sourceId")
     suspend fun collections(sourceId: Long): List<DownloadCollection>
 
-    /** How many songs of [sourceId] are fully on the device. */
-    @Query("SELECT COUNT(*) FROM song_downloads WHERE sourceId = :sourceId AND status = 'Completed'")
+    /** How many visible songs of [sourceId] are fully on the device. */
+    @Query(
+        "SELECT COUNT(*) FROM song_downloads d JOIN songs s ON s.sourceId = d.sourceId AND s.id = d.songId " +
+            "WHERE d.sourceId = :sourceId AND d.status = 'Completed'",
+    )
     fun completedCount(sourceId: Long): Flow<Int>
 
     @Query(
@@ -189,8 +192,8 @@ interface DownloadDao {
             "ar.id AS artistRow, ar.coverArt AS artistCoverArt, " +
             "aar.coverArt AS albumArtistCoverArt " +
             "FROM song_downloads d " +
-            "LEFT JOIN songs s ON s.sourceId = d.sourceId AND s.id = d.songId " +
-            "LEFT JOIN albums al ON al.sourceId = s.sourceId AND al.id = s.albumId " +
+            "LEFT JOIN library_songs s ON s.sourceId = d.sourceId AND s.id = d.songId " +
+            "LEFT JOIN library_albums al ON al.sourceId = s.sourceId AND al.id = s.albumId " +
             "LEFT JOIN artists ar ON ar.sourceId = s.sourceId AND ar.id = s.artistId " +
             "LEFT JOIN artists aar ON aar.sourceId = al.sourceId AND aar.id = al.artistId",
     )

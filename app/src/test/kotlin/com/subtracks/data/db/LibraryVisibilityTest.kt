@@ -1,0 +1,315 @@
+package com.subtracks.data.db
+
+import androidx.paging.PagingSource
+import androidx.room3.Transactor
+import androidx.room3.useWriterConnection
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtracks.data.model.Artist
+import com.subtracks.data.model.DownloadStatus
+import com.subtracks.data.model.PinKind
+import com.subtracks.data.model.Playlist
+import com.subtracks.data.model.PlaylistSong
+import com.subtracks.data.model.SongDownload
+import com.subtracks.data.model.Source
+import com.subtracks.data.model.latestRelease
+import com.subtracks.data.prefs.AlbumSort
+import com.subtracks.data.prefs.LibraryListTab
+import com.subtracks.data.prefs.ListQuery
+import com.subtracks.data.prefs.PlaylistSort
+import com.subtracks.data.prefs.SortNameMode
+import com.subtracks.data.repo.MusicFolderRepository
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class LibraryVisibilityTest {
+    @Test
+    fun togglingOfflineFiltersReadsAndInvalidatesFlowAndPaging() =
+        runBlocking {
+            val db = createFileTestDatabase("visibility.db")
+            try {
+                val id = db.sourcesDao().insertSource(Source(name = "test", address = "http://localhost", isActive = true, createdAt = 0))
+                db.useWriterConnection { writer ->
+                    writer.execute("INSERT INTO music_folders (sourceId, id, name, position) VALUES ($id, 'a', 'A', 0), ($id, 'b', 'B', 1)")
+                    for ((folder, name) in listOf("a" to "Alpha", "b" to "Beta")) {
+                        writer.execute(
+                            "INSERT INTO library_albums " +
+                                "(sourceId, id, artistId, name, sortName, created, songCount, " +
+                                "starred, played, libraryId, coverArt, year) " +
+                                "VALUES ($id, '$folder', 'shared', '$name Album', '$name Album', " +
+                                "1, 1, 1, 1, '$folder', '$folder-art', ${if (folder == "a") 2000 else 2020})",
+                        )
+                        writer.execute(
+                            "INSERT INTO library_songs (sourceId, id, albumId, title, libraryId, starred, playCount, played) " +
+                                "VALUES ($id, '$folder', '$folder', '$name Track', '$folder', 1, 5, 1)",
+                        )
+                        writer.execute("INSERT INTO library_song_genres VALUES ($id, '$folder', 0, '$name')")
+                        writer.execute("INSERT INTO library_discs VALUES ($id, '$folder', 1, '$name')")
+                        writer.execute("INSERT INTO library_album_labels VALUES ($id, '$folder', 0, '$name')")
+                        writer.execute("INSERT INTO library_album_release_types VALUES ($id, '$folder', 0, 'album')")
+                        writer.execute("INSERT INTO library_album_artists VALUES ($id, '$folder', 0, 'shared', 'Shared')")
+                        writer.execute("INSERT INTO library_song_artists VALUES ($id, '$folder', 0, 'shared', 'Shared')")
+                        val guest = if (folder == "a") "featured" else "hidden"
+                        writer.execute("INSERT INTO library_song_artists VALUES ($id, '$folder', 1, '$guest', '$guest')")
+                    }
+                }
+                db.useWriterConnection { writer ->
+                    writer.execute(
+                        "INSERT INTO library_songs (sourceId, id, albumId, title, libraryId, playCount, played) " +
+                            "VALUES ($id, 'bonus', 'a', 'Bonus', 'b', 3, 2)",
+                    )
+                }
+                val dao = db.libraryDao()
+                val repository = MusicFolderRepository(db)
+                val download = SongDownload(id, "b", DownloadStatus.Completed)
+                db.downloadDao().upsert(download)
+                db.downloadDao().upsert(SongDownload(id, "a", DownloadStatus.Completed))
+                dao.upsertArtists(listOf("shared", "featured", "hidden", "uncredited").map { Artist(id, it, it, 0, null) })
+                dao.replacePlaylist(
+                    Playlist(id, "hidden-download", "Mix", null, null, 0, 1),
+                    listOf(PlaylistSong(id, "hidden-download", "b", 0)),
+                )
+                db.pinDao().pin(id, PinKind.Playlist, "hidden-download")
+                db.searchHistoryDao().upsert(id, PinKind.Playlist, "hidden-download", 1)
+                assertEquals(2, db.downloadDao().completedCount(id).first())
+                assertEquals(0L, dao.libraryCounts(id).first().hiddenDownloads)
+                dao.recomputeAggregates(id)
+                db.sourcesDao().setCreditsStale(id, false)
+                db.topSongsDao().replace(id, "shared", listOf("b", "a"), 1)
+                assertEquals(2L, dao.artistOnce(id, "shared")?.albumCount)
+                assertEquals("b", latestRelease(dao.albumsForArtist(id, "shared").first())?.id)
+                assertEquals(
+                    8L,
+                    dao
+                        .albumsForArtist(id, "shared")
+                        .first()
+                        .single { it.id == "a" }
+                        .playCount,
+                )
+                assertEquals(false, dao.artistOnce(id, "uncredited")?.credited)
+                assertEquals(listOf("hidden"), dao.searchArtists(id, "hidden", 10).first().map { it.id })
+                assertTrue(
+                    db
+                        .mixDao()
+                        .artistPickPlayed(id)
+                        .first()
+                        .any { it.id == "hidden" },
+                )
+                assertTrue(
+                    db
+                        .mixDao()
+                        .stationArtists(id)
+                        .first()
+                        .any { it.id == "hidden" },
+                )
+                val query = albumsPageQuery(id, 0, "", AlbumSort.Name, descending = false, downloaded = false)
+                val page = dao.albumsPaging(query)
+                val params = PagingSource.LoadParams.Refresh<Int>(null, 20, false)
+                val invalidated = Channel<Unit>(Channel.UNLIMITED)
+                page.registerInvalidatedCallback { invalidated.trySend(Unit) }
+                val initial = page.load(params) as PagingSource.LoadResult.Page
+                assertEquals(listOf("a", "b"), initial.data.map { it.id })
+                val discography = Channel<List<String>>(Channel.UNLIMITED)
+                val observer = launch { dao.albumsForArtist(id, "shared").collect { discography.send(it.map { album -> album.id }) } }
+                try {
+                    withTimeout(10_000) {
+                        assertEquals(setOf("a", "b"), discography.receive().toSet())
+                        assertTrue(repository.setEnabled(id, "b", false))
+                        assertEquals(listOf("a"), discography.receive())
+                        val artists = dao.artistPages(id, 0, "").load(params) as PagingSource.LoadResult.Page
+                        assertEquals(setOf("featured", "shared"), artists.data.map { it.id }.toSet())
+                        assertTrue(dao.searchArtists(id, "hidden", 10).first().isEmpty())
+                        db.sourcesDao().setCreditsStale(id, true)
+                        assertTrue(dao.searchArtists(id, "hidden", 10).first().isEmpty())
+                        db.sourcesDao().setCreditsStale(id, false)
+                        assertTrue(
+                            db
+                                .mixDao()
+                                .artistPickPlayed(id)
+                                .first()
+                                .none { it.id == "hidden" },
+                        )
+                        assertTrue(
+                            db
+                                .mixDao()
+                                .stationArtists(id)
+                                .first()
+                                .none { it.id == "hidden" },
+                        )
+                        val shared = requireNotNull(dao.artistOnce(id, "shared"))
+                        assertEquals(1L, shared.albumCount)
+                        assertEquals(5L, shared.playCount)
+                        val visibleAlbums = dao.albumsForArtist(id, "shared").first()
+                        assertEquals("a", latestRelease(visibleAlbums)?.id)
+                        assertEquals(5L, visibleAlbums.single().playCount)
+                        assertEquals(false, dao.artistOnce(id, "uncredited")?.credited)
+                        assertEquals(listOf("a-art"), shared.coverArts)
+                        assertEquals(listOf("a-art"), shared.downloadedCoverArts)
+                        assertEquals(listOf("a"), dao.albumsForArtist(id, "featured").first().map { it.id })
+                        assertTrue(dao.albumCreditAlbumIds(id, "featured").first().isEmpty())
+                        assertEquals(listOf("a"), dao.artistLikedSongs(id, "featured", null, false, 10).first().map { it.song.id })
+                        assertEquals(listOf("a"), dao.artistLikedSongs(id, "shared", null, false, 10).first().map { it.song.id })
+                        assertEquals(
+                            listOf("a"),
+                            db
+                                .topSongsDao()
+                                .songs(id, "shared", false)
+                                .first()
+                                .map { it.song.id },
+                        )
+                        invalidated.receive()
+                        assertEquals(listOf("a"), (dao.albumsPaging(query).load(params) as PagingSource.LoadResult.Page).data.map { it.id })
+                        assertEquals(listOf("a"), dao.favoriteAlbums(id, 10).first().map { it.id })
+                        assertEquals(listOf("a"), dao.recentlyPlayedAlbums(id, 10).first().map { it.id })
+                        assertEquals(listOf("a"), dao.recentlyAddedAlbums(id, 10).first().map { it.id })
+                        assertEquals(listOf("a"), dao.searchAlbums(id, "Album", 10).first().map { it.id })
+                        assertEquals(1, dao.searchSongs(id, "Track", 10).first().size)
+                        assertEquals(listOf("Alpha"), dao.genreTags(id).first())
+                        assertTrue(dao.discs(id, "b").first().isEmpty())
+                        val buckets = letterBucketsQuery(id, LibraryListTab.Albums, ListQuery("Name"), "", SortNameMode.SortName)
+                        assertEquals(listOf("A"), dao.letterBuckets(buckets).first().map { it.letter })
+                        assertEquals(download, db.downloadDao().find(id, "b"))
+                        assertEquals(1, db.downloadDao().completedCount(id).first())
+                        val offlinePins = db.pinDao().downloadedPins(id).load(params) as PagingSource.LoadResult.Page
+                        assertTrue(offlinePins.data.isEmpty())
+                        assertTrue(dao.searchPlaylists(id, "Mix", 10, downloaded = true).first().isEmpty())
+                        assertTrue(
+                            db
+                                .searchHistoryDao()
+                                .recent(id, downloaded = true)
+                                .first()
+                                .isEmpty(),
+                        )
+                        assertEquals(false, dao.hasDownloadedPlaylists(id, "").first())
+                        assertEquals(1L, dao.libraryCounts(id).first().hiddenDownloads)
+                        assertEquals(
+                            listOf("a"),
+                            db
+                                .downloadDao()
+                                .downloadedSongs(id)
+                                .first()
+                                .map { it.songId },
+                        )
+                        assertTrue(repository.setEnabled(id, "b", true))
+                        assertEquals(setOf("a", "b"), discography.receive().toSet())
+                        assertEquals(2, db.downloadDao().completedCount(id).first())
+                        assertEquals(0L, dao.libraryCounts(id).first().hiddenDownloads)
+                        val restoredPins = db.pinDao().downloadedPins(id).load(params) as PagingSource.LoadResult.Page
+                        assertEquals(listOf("hidden-download"), restoredPins.data.map { it.refId })
+                        assertEquals(listOf("hidden-download"), dao.searchPlaylists(id, "Mix", 10, downloaded = true).first().map { it.id })
+                        assertEquals(
+                            listOf("hidden-download"),
+                            db
+                                .searchHistoryDao()
+                                .recent(id, downloaded = true)
+                                .first()
+                                .map { it.refId },
+                        )
+                        assertEquals(true, dao.hasDownloadedPlaylists(id, "").first())
+                        val playlistQuery = playlistsPageQuery(id, "", PlaylistSort.Name, descending = false, downloaded = true)
+                        dao.replacePlaylist(
+                            Playlist(id, "mixed", "Both", null, null, 0, 1),
+                            listOf(PlaylistSong(id, "mixed", "a", 0), PlaylistSong(id, "mixed", "b", 1)),
+                        )
+                        val playlistPage = dao.downloadedPlaylistsPaging(playlistQuery)
+                        val playlistInvalidated = Channel<Unit>(Channel.CONFLATED)
+                        playlistPage.registerInvalidatedCallback { playlistInvalidated.trySend(Unit) }
+                        val beforeHide = playlistPage.load(params) as PagingSource.LoadResult.Page
+                        assertEquals(2L, beforeHide.data.single { it.id == "mixed" }.songCount)
+                        assertTrue(repository.setEnabled(id, "b", false))
+                        playlistInvalidated.receive()
+                        val afterHide = dao.downloadedPlaylistsPaging(playlistQuery).load(params) as PagingSource.LoadResult.Page
+                        assertEquals(listOf("mixed" to 1L), afterHide.data.map { it.id to it.songCount })
+                        assertEquals(listOf("a"), discography.receive())
+                        assertTrue(repository.setEnabled(id, "b", true))
+                        assertEquals(setOf("a", "b"), discography.receive().toSet())
+                        assertEquals(listOf("A", "B"), dao.letterBuckets(buckets).first().map { it.letter })
+                        assertEquals(2, dao.searchSongs(id, "Track", 10).first().size)
+                        val restored = requireNotNull(dao.artistOnce(id, "shared"))
+                        assertEquals(2L, restored.albumCount)
+                        assertEquals(13L, restored.playCount)
+                        assertEquals(
+                            8L,
+                            dao
+                                .albumsForArtist(id, "shared")
+                                .first()
+                                .single { it.id == "a" }
+                                .playCount,
+                        )
+                        assertEquals(setOf("a-art", "b-art"), restored.downloadedCoverArts.toSet())
+                    }
+                } finally {
+                    observer.cancel()
+                }
+            } finally {
+                db.close()
+            }
+        }
+
+    private suspend fun Transactor.execute(sql: String) {
+        usePrepared(sql) { it.step() }
+    }
+
+    @Test
+    fun daoReadsUseVisibilityViewsUnlessTheyMaintainTheMirror() {
+        val root = listOf(File("src/main/kotlin"), File("app/src/main/kotlin")).first(File::isDirectory)
+        val allowed =
+            mapOf(
+                "LibraryDao.kt" to
+                    setOf(
+                        "FROM library_artists AS artists",
+                        "FROM library_artists mirrored WHERE mirrored.sourceId = :sourceId",
+                        "SELECT id FROM library_artists WHERE sourceId = :sourceId AND id > :afterId",
+                        "FROM library_album_artists WHERE sourceId = artists.sourceId",
+                        "FROM library_song_artists WHERE sourceId = artists.sourceId",
+                        "FROM library_album_artists aa",
+                        "FROM library_song_artists sa",
+                        "FROM library_albums a JOIN library_album_artists credit",
+                        "FROM library_songs s JOIN library_song_artists credit",
+                        "SELECT id FROM library_albums WHERE sourceId = :sourceId AND id > :afterId",
+                        "SELECT id FROM library_songs WHERE sourceId = :sourceId AND id > :afterId",
+                        "SELECT albumId, disc FROM library_discs WHERE sourceId = :sourceId",
+                        "JOIN library_songs mirrored ON mirrored.sourceId = playlist_songs.sourceId",
+                    ),
+                "QueueDao.kt" to
+                    setOf(
+                        "FROM library_songs WHERE sourceId = :sourceId AND id = :songId",
+                        "FROM library_songs songs ",
+                        "LEFT JOIN library_albums albums ON albums.sourceId = songs.sourceId",
+                    ),
+                "MixDao.kt" to setOf("SELECT id, artistId FROM library_songs WHERE sourceId = :sourceId AND id IN (:ids)"),
+                "SyncService.kt" to setOf("SELECT id, sortName FROM library_artists"),
+                "DownloadDao.kt" to
+                    setOf(
+                        "LEFT JOIN library_songs s ON s.sourceId = d.sourceId AND s.id = d.songId",
+                        "LEFT JOIN library_albums al ON al.sourceId = s.sourceId AND al.id = s.albumId",
+                    ),
+            )
+        val baseRead =
+            Regex(
+                """(?i)(?<!DELETE )\b(?:FROM|JOIN)\s+`?library_(?:artists|albums|songs|discs|album_artists|song_artists|song_genres|album_labels|album_release_types)\b""",
+            )
+        val leaks =
+            root
+                .walkTopDown()
+                .filter { it.extension == "kt" && it.name != "LibraryVisibility.kt" && it.name != "Migrations.kt" }
+                .flatMap { file ->
+                    file.readLines().mapIndexedNotNull { index, line ->
+                        if (baseRead.containsMatchIn(line) && allowed[file.name].orEmpty().none(line::contains)) {
+                            "${file.name}:${index + 1}: ${line.trim()}"
+                        } else {
+                            null
+                        }
+                    }
+                }.toList()
+        assertTrue(leaks.joinToString("\n"), leaks.isEmpty())
+    }
+}

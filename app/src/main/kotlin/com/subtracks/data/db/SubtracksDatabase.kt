@@ -10,6 +10,7 @@ import com.subtracks.data.model.AlbumReleaseType
 import com.subtracks.data.model.AlbumSearch
 import com.subtracks.data.model.Artist
 import com.subtracks.data.model.ArtistBio
+import com.subtracks.data.model.ArtistLibrary
 import com.subtracks.data.model.ArtistRefsConverter
 import com.subtracks.data.model.ArtistSearch
 import com.subtracks.data.model.ArtworkSeed
@@ -24,6 +25,7 @@ import com.subtracks.data.model.DownloadStatusConverter
 import com.subtracks.data.model.FreshRelease
 import com.subtracks.data.model.FreshReleaseState
 import com.subtracks.data.model.MusicBrainzName
+import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.PendingAction
 import com.subtracks.data.model.PendingActionKindConverter
 import com.subtracks.data.model.PendingListen
@@ -61,6 +63,8 @@ import com.subtracks.data.model.UpNextEntry
 @Database(
     entities = [
         Source::class,
+        MusicFolder::class,
+        ArtistLibrary::class,
         SubsonicSource::class,
         SourceHeader::class,
         AudioMuseConfig::class,
@@ -108,7 +112,18 @@ import com.subtracks.data.model.UpNextEntry
         TopSong::class,
         TopSongsFetch::class,
     ],
-    version = 65,
+    views = [
+        VisibleArtist::class,
+        VisibleAlbum::class,
+        VisibleSong::class,
+        VisibleDisc::class,
+        VisibleAlbumArtistRef::class,
+        VisibleSongArtistRef::class,
+        VisibleSongGenre::class,
+        VisibleAlbumLabel::class,
+        VisibleAlbumReleaseType::class,
+    ],
+    version = 70,
     exportSchema = true,
 )
 @ColumnTypeConverters(
@@ -124,6 +139,8 @@ abstract class SubtracksDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
 
     abstract fun sourcesDao(): SourcesDao
+
+    abstract fun musicFolderDao(): MusicFolderDao
 
     abstract fun audioMuseConfigDao(): AudioMuseConfigDao
 

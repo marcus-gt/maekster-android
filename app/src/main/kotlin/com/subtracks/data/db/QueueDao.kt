@@ -321,8 +321,51 @@ interface QueueDao {
         limit: Int,
     ): List<AlbumSongItem>
 
-    @Query("SELECT COUNT(*) FROM song_downloads WHERE sourceId = :sourceId AND status = 'Completed'")
+    @Query(
+        "SELECT COUNT(*) FROM song_downloads d JOIN songs ON songs.sourceId = d.sourceId AND songs.id = d.songId " +
+            "WHERE d.sourceId = :sourceId AND d.status = 'Completed'",
+    )
     suspend fun downloadedLength(sourceId: Long): Long
+
+    /** How many visible entries come before the entry at playlist [position]: its queue ordinal. */
+    @Query(
+        "SELECT COUNT(*) FROM playlist_songs " +
+            "JOIN songs ON songs.sourceId = playlist_songs.sourceId AND songs.id = playlist_songs.songId " +
+            "WHERE playlist_songs.sourceId = :sourceId AND playlist_songs.playlistId = :playlistId " +
+            "AND playlist_songs.position < :position",
+    )
+    suspend fun playlistOrdinal(
+        sourceId: Long,
+        playlistId: String,
+        position: Long,
+    ): Long
+
+    @Query(
+        "SELECT 1 FROM library_songs WHERE sourceId = :sourceId AND id = :songId " +
+            "AND NOT EXISTS (SELECT 1 FROM songs WHERE songs.sourceId = :sourceId AND songs.id = :songId)",
+    )
+    suspend fun isHidden(
+        sourceId: Long,
+        songId: String,
+    ): Boolean?
+
+    @Query("SELECT COUNT(*) FROM library_songs WHERE sourceId = :sourceId AND id = :songId")
+    suspend fun finishingLength(
+        sourceId: Long,
+        songId: String,
+    ): Long
+
+    @Query(
+        "SELECT songs.*, albums.coverArt AS coverArt FROM library_songs songs " +
+            "LEFT JOIN library_albums albums ON albums.sourceId = songs.sourceId AND albums.id = songs.albumId " +
+            "WHERE songs.sourceId = :sourceId AND songs.id = :songId LIMIT :limit OFFSET :offset",
+    )
+    suspend fun finishingSong(
+        sourceId: Long,
+        songId: String,
+        offset: Long,
+        limit: Int,
+    ): List<AlbumSongItem>
 
     @Query("SELECT COUNT(*) FROM songs WHERE sourceId = :sourceId AND starred IS NOT NULL")
     suspend fun starredLength(sourceId: Long): Long

@@ -5,6 +5,7 @@ import com.subtracks.data.db.SubtracksDatabase
 import com.subtracks.data.db.createTestDatabase
 import com.subtracks.data.model.Album
 import com.subtracks.data.model.Artist
+import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.Source
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -89,6 +90,30 @@ class FreshReleasesTest {
             assertEquals(listOf("2026-07-29" to "2026-10-27"), musicBrainz.windows.distinct())
             // Bonobo's tag is not a UUID, so its name was looked up.
             assertEquals(listOf("Bonobo"), musicBrainz.lookups)
+        }
+
+    @Test
+    fun cachedReleasesFollowVisibleAlbumArtistsWithoutRefreshing() =
+        runTest {
+            library(Triple("Burial", burial, listOf("Untrue")), Triple("Bonobo", null, listOf("Migration")))
+            val folders = db.musicFolderDao()
+            folders.reconcile(sourceId, listOf(MusicFolder(sourceId, "a", "A", 0), MusicFolder(sourceId, "b", "B", 1)))
+            db.libraryDao().upsertAlbums(
+                listOf(
+                    Album(sourceId, "al-Bonobo-0", "ar-Bonobo", "Migration", "Bonobo", 0, null, null, null, null, 1, libraryId = "b"),
+                ),
+            )
+            musicBrainz.names["Bonobo"] = bonobo
+            musicBrainz.groups[burial] = listOf(group("a", "Dreamfear", "2026-10-20", burial))
+            musicBrainz.groups[bonobo] =
+                listOf(group("b", "Fragments", "2026-10-10", bonobo), group("both", "Collab", "2026-10-05", burial, bonobo))
+            musicBrainz.groups[burial] = musicBrainz.groups.getValue(burial) + musicBrainz.groups.getValue(bonobo).last()
+            feed.refresh(sourceId) { true }
+
+            folders.setEnabled(sourceId, "b", false)
+            assertEquals(listOf("a", "both"), feed.releases(sourceId).first().map { it.id })
+            folders.setEnabled(sourceId, "b", true)
+            assertEquals(listOf("a", "b", "both"), feed.releases(sourceId).first().map { it.id })
         }
 
     @Test

@@ -163,6 +163,10 @@ fun appModule(
             scope = get(),
         )
     }
+    single {
+        com.subtracks.data.repo
+            .MusicFolderRepository(get())
+    }
     single<ServerActionSink> {
         PendingServerActionSink(
             delegate = NetworkServerActionSink(get()),
@@ -618,6 +622,30 @@ fun appModule(
     viewModel { params -> HomeListViewModel(get(), get(), get(), get(), params.get()) }
     viewModel { SearchViewModel(get(), get(), get()) }
     viewModel { SettingsViewModel(get(), get()) }
+    viewModel {
+        val sources = get<SourceRepository>()
+        val libraries = get<com.subtracks.data.repo.MusicFolderRepository>()
+        com.subtracks.ui.settings.LibrariesSettingsViewModel(
+            activeSource = sources.activeSourceId(),
+            activeSourceOnce = sources::activeSourceIdOnce,
+            observeFolders = libraries::folders,
+            setEnabled = libraries::setEnabled,
+            showMessage = showMessage,
+            refreshSurfaces = {
+                get<PlaybackController>().applyLibraryVisibility()
+                get<com.subtracks.widget.NowPlayingWidgetUpdater>().refresh()
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    for (shelf in com.subtracks.widget.AlbumShelf.entries) {
+                        get<com.subtracks.widget.AlbumShelfWidgetUpdater>(shelf.updaterName).refresh()
+                    }
+                    get<com.subtracks.widget.FavoriteSongsWidgetUpdater>().refresh()
+                    get<com.subtracks.widget.RadioStationsWidgetUpdater>().refresh()
+                    get<com.subtracks.widget.QueueBuilderWidgetUpdater>().refresh()
+                }
+                get<CoroutineScope>(named("io")).launch { com.subtracks.publishLauncherShortcuts(context.applicationContext) }
+            },
+        )
+    }
     viewModel { ListenBrainzSettingsViewModel(get()) }
     single { AudioMuseConfiguration(get<SubtracksDatabase>().audioMuseConfigDao(), get()) }
     // Denied until the active source and effective connectivity are known.

@@ -3,7 +3,9 @@ package com.subtracks.data.recommendations
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtracks.data.db.SubtracksDatabase
 import com.subtracks.data.db.createTestDatabase
+import com.subtracks.data.model.Album
 import com.subtracks.data.model.Artist
+import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.Source
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -112,6 +114,27 @@ class SimilarArtistsRepositoryTest {
             offline = false
             active = 2
             assertEquals(emptyList<ResolvedSimilarArtist>(), repository.refresh(1, "uncached"))
+            assertEquals(1, calls)
+        }
+
+    @Test fun hiddenArtistsDisappearFromFreshAndCachedRecommendationsAndReturnAfterEnable() =
+        runTest {
+            seed(artist("a", "Visible"), artist("b", "Hidden", "mb-b"))
+            val folders = db.musicFolderDao()
+            folders.reconcile(1, listOf(MusicFolder(1, "a", "A", 0), MusicFolder(1, "b", "B", 1)))
+            db.libraryDao().upsertAlbums(
+                listOf(
+                    Album(1, "album-a", "a", "A", "Visible", 0, null, null, null, null, 1, libraryId = "a"),
+                    Album(1, "album-b", "b", "B", "Hidden", 0, null, null, null, null, 1, libraryId = "b"),
+                ),
+            )
+            candidates = listOf(SimilarArtist("a", "Visible"), SimilarArtist("b", "Renamed"), SimilarArtist(null, "Hidden"))
+            folders.setEnabled(1, "b", false)
+
+            assertEquals(listOf("a"), repository.refresh(1, "seed").map { it.libraryArtist?.id })
+            assertEquals(listOf("a"), repository.read(1, "seed").map { it.libraryArtist?.id })
+            folders.setEnabled(1, "b", true)
+            assertEquals(listOf("a", "b"), repository.read(1, "seed").map { it.libraryArtist?.id })
             assertEquals(1, calls)
         }
 

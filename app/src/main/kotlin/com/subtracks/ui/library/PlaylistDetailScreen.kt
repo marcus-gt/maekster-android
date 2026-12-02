@@ -81,6 +81,7 @@ fun PlaylistDetailRoute(
     val downloadStatus by viewModel.downloadStatus.collectAsStateWithLifecycle()
     val offline by viewModel.offline.collectAsStateWithLifecycle()
     val totals by viewModel.totals.collectAsStateWithLifecycle()
+    val hiddenCount by viewModel.hiddenCount.collectAsStateWithLifecycle()
     val canEdit by viewModel.canEdit.collectAsStateWithLifecycle()
     val moving by viewModel.moving.collectAsStateWithLifecycle()
     val moveError by viewModel.moveError.collectAsStateWithLifecycle()
@@ -145,6 +146,7 @@ fun PlaylistDetailRoute(
         downloads = downloads,
         downloadStatus = downloadStatus,
         totals = totals,
+        hiddenCount = hiddenCount,
         onDownloadAction = requestDownloadAction,
         onBack = onBack,
         onSongClick = viewModel::play,
@@ -206,6 +208,7 @@ fun PlaylistDetailScreen(
     downloads: Map<String, SongDownload> = emptyMap(),
     downloadStatus: ListDownloadStatus = ListDownloadStatus(),
     totals: ListTotals? = null,
+    hiddenCount: Int = 0,
     onDownloadAction: (BulkDownloadAction) -> Unit = {},
     onBack: () -> Unit,
     onSongClick: (Long) -> Unit,
@@ -301,6 +304,9 @@ fun PlaylistDetailScreen(
             if (totals != null && totals.songCount > 0 && songs.itemCount > 0) {
                 item(key = "summary") { PlaylistSummary(totals) }
             }
+            if (hiddenCount > 0) {
+                item(key = "hidden") { PlaylistHiddenNote(hiddenCount) }
+            }
         },
         modifier = modifier,
     )
@@ -327,4 +333,21 @@ private fun PlaylistSummary(totals: ListTotals) {
     )
 }
 
+/** Says how many entries the list leaves out because their library is turned off (D21 Q4). */
+@Composable
+private fun PlaylistHiddenNote(count: Int) {
+    Text(
+        text = LocalResources.current.getQuantityString(R.plurals.playlist_songs_hidden, count, count),
+        style = MaeksterTheme.text.caption,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = MaeksterSpacing.l)
+                .padding(bottom = MaeksterSpacing.l)
+                .testTag(PLAYLIST_HIDDEN_TAG),
+    )
+}
+
 internal const val PLAYLIST_SUMMARY_TAG = "playlistSummary"
+internal const val PLAYLIST_HIDDEN_TAG = "playlistHidden"

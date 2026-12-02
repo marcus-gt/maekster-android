@@ -70,8 +70,8 @@ class ArtistLikedSongsTest {
             )
             dao.upsertAlbums(listOf(Album(1, "credited", null, "Credit", null, 1, null, null, null, null, 1)))
             db.useWriterConnection { writer ->
-                writer.usePrepared("INSERT INTO song_artists VALUES (1, 'contributor', 0, 'artist', 'Artist')") { it.step() }
-                writer.usePrepared("INSERT INTO album_artists VALUES (1, 'credited', 0, 'artist', 'Artist')") { it.step() }
+                writer.usePrepared("INSERT INTO library_song_artists VALUES (1, 'contributor', 0, 'artist', 'Artist')") { it.step() }
+                writer.usePrepared("INSERT INTO library_album_artists VALUES (1, 'credited', 0, 'artist', 'Artist')") { it.step() }
             }
             val songs = liked().first()
             assertEquals(listOf("name", "albumPrimary", "albumCredit", "contributor", "primary"), songs.map { it.song.id })

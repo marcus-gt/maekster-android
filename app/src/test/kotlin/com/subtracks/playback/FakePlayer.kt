@@ -4,7 +4,7 @@ import com.subtracks.UiMessage
 import java.util.concurrent.CopyOnWriteArrayList
 
 class FakePlayerConnection(
-    private val handle: FakePlayerHandle,
+    private val handle: PlayerHandle,
 ) : PlayerConnection {
     @Volatile
     private var disconnected: (() -> Unit)? = null
@@ -84,6 +84,8 @@ class FakePlayerHandle : PlayerHandle {
     var uris: List<String> = emptyList()
 
     override fun itemUris(): List<String?> = uris.ifEmpty { items.map { "http://stream/${it.id}" } }
+
+    override fun itemIds(): List<String> = items.map { it.id }
 
     override fun replaceItem(
         index: Int,

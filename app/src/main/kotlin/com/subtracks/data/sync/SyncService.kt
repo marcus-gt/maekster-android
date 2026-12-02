@@ -20,6 +20,11 @@ import com.subtracks.data.model.Song
 import com.subtracks.data.model.SongArtistRef
 import com.subtracks.data.model.SongGenre
 import com.subtracks.data.source.MusicSource
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import java.util.Arrays
 
 class SyncService(
@@ -34,11 +39,15 @@ class SyncService(
     private var pruned = 0
 
     suspend fun sync(): SyncSummary {
+        val folderDao = db.musicFolderDao()
+        val discovered = source.musicFolders()
+        val folders = discovered?.also { folderDao.reconcile(source.id, it) } ?: folderDao.folders(source.id).first()
+        val libraryIds = folders.map { it.id }.distinct().takeIf { it.size > 1 } ?: listOf(null)
         val sources = db.sourcesDao()
         val wasStale = sources.creditsStale(source.id) ?: true
         val artistsChanged = syncArtists()
-        val albumsChanged = syncAlbums()
-        val songsChanged = syncSongs()
+        val albumsChanged = syncAlbums(libraryIds)
+        val songsChanged = syncSongs(libraryIds)
         optimize()
         if (artistsChanged || albumsChanged || songsChanged || wasStale) {
             recomputeAggregates()
@@ -63,7 +72,7 @@ class SyncService(
         source.artists().collect { batch ->
             if (batch.isEmpty()) return@collect
             changed =
-                write("artists", primaryKey, batch, preserved = setOf("albumCount"), markStale = true) { it.columns() } ||
+                write("library_artists", primaryKey, batch, preserved = setOf("albumCount"), markStale = true) { it.columns() } ||
                 changed
             batch.forEach { seen.add(idHash(it.id)) }
             artistsSynced += batch.size
@@ -73,12 +82,12 @@ class SyncService(
         return changed || pruned > prunedBefore
     }
 
-    private suspend fun syncAlbums(): Boolean {
+    private suspend fun syncAlbums(libraryIds: List<String?>): Boolean {
         val library = db.libraryDao()
         val seenAlbums = HashedIds()
         val seenDiscs = HashedIds()
         var changed = false
-        source.albums().collect { batch ->
+        libraryBatches(libraryIds, source::albums) { album, libraryId -> album.copy(libraryId = libraryId) }.collect { batch ->
             if (batch.isEmpty()) return@collect
             val discs =
                 batch.flatMap { album ->
@@ -104,11 +113,11 @@ class SyncService(
         return changed || pruned > prunedBefore
     }
 
-    private suspend fun syncSongs(): Boolean {
+    private suspend fun syncSongs(libraryIds: List<String?>): Boolean {
         val library = db.libraryDao()
         val seen = HashedIds()
         var changed = false
-        source.songs().collect { batch ->
+        libraryBatches(libraryIds, source::songs) { song, libraryId -> song.copy(libraryId = libraryId) }.collect { batch ->
             if (batch.isEmpty()) return@collect
             changed = writeSongs(batch) || changed
             batch.forEach { seen.add(idHash(it.id)) }
@@ -125,6 +134,18 @@ class SyncService(
         return changed || pruned > prunedBefore
     }
 
+    private fun <T> libraryBatches(
+        libraryIds: List<String?>,
+        batches: (String?) -> Flow<List<T>>,
+        tag: (T, String?) -> T,
+    ): Flow<List<T>> =
+        flow {
+            for (libraryId in libraryIds) {
+                val rows = batches(libraryId)
+                emitAll(if (libraryId == null) rows else rows.map { batch -> batch.map { tag(it, libraryId) } })
+            }
+        }
+
     private suspend fun writeSongs(batch: List<Song>): Boolean {
         val names = batch.associate { it.id to it.genreNames() }
         val genres =
@@ -139,8 +160,8 @@ class SyncService(
             connection.immediateTransaction {
                 val before = connection.totalChanges()
                 val resolved = connection.resolveSongSortNames(batch)
-                connection.upsertChanged("songs", primaryKey, resolved) { it.columns() }
-                connection.usePrepared("DELETE FROM song_genres WHERE sourceId = ? AND songId = ? AND position >= ?") { statement ->
+                connection.upsertChanged("library_songs", primaryKey, resolved) { it.columns() }
+                connection.usePrepared("DELETE FROM library_song_genres WHERE sourceId = ? AND songId = ? AND position >= ?") { statement ->
                     batch.forEach { song ->
                         statement.bind(1, song.sourceId)
                         statement.bind(2, song.id)
@@ -150,8 +171,10 @@ class SyncService(
                         statement.clearBindings()
                     }
                 }
-                connection.upsertChanged("song_genres", songGenreKey, genres) { it.columns() }
-                connection.usePrepared("DELETE FROM song_artists WHERE sourceId = ? AND songId = ? AND position >= ?") { statement ->
+                connection.upsertChanged("library_song_genres", songGenreKey, genres) { it.columns() }
+                connection.usePrepared(
+                    "DELETE FROM library_song_artists WHERE sourceId = ? AND songId = ? AND position >= ?",
+                ) { statement ->
                     batch.forEach { song ->
                         statement.bind(1, song.sourceId)
                         statement.bind(2, song.id)
@@ -161,7 +184,7 @@ class SyncService(
                         statement.clearBindings()
                     }
                 }
-                connection.upsertChanged("song_artists", songArtistKey, artists) { it.columns() }
+                connection.upsertChanged("library_song_artists", songArtistKey, artists) { it.columns() }
                 (connection.totalChanges() != before).also { changed ->
                     if (changed) connection.markCreditsStale(batch.first().sourceId)
                 }
@@ -237,7 +260,7 @@ class SyncService(
         val sortNames = HashMap<String, String>(ids.size)
         ids.toList().chunked(SQL_VARIABLES).forEach { chunk ->
             val placeholders = chunk.joinToString(",") { "?" }
-            usePrepared("SELECT id, sortName FROM artists WHERE sourceId = ? AND id IN ($placeholders)") { statement ->
+            usePrepared("SELECT id, sortName FROM library_artists WHERE sourceId = ? AND id IN ($placeholders)") { statement ->
                 statement.bindLong(1, sourceId)
                 chunk.forEachIndexed { index, id -> statement.bindText(index + 2, id) }
                 while (statement.step()) sortNames[statement.getText(0)] = statement.getText(1)
@@ -318,9 +341,11 @@ class SyncService(
             connection.immediateTransaction {
                 val before = connection.totalChanges()
                 val resolved = connection.resolveAlbumSortNames(albums)
-                connection.upsertChanged("albums", primaryKey, resolved) { it.columns() }
-                connection.upsertChanged("discs", discKey, discs) { it.columns() }
-                connection.usePrepared("DELETE FROM album_artists WHERE sourceId = ? AND albumId = ? AND position >= ?") { statement ->
+                connection.upsertChanged("library_albums", primaryKey, resolved) { it.columns() }
+                connection.upsertChanged("library_discs", discKey, discs) { it.columns() }
+                connection.usePrepared(
+                    "DELETE FROM library_album_artists WHERE sourceId = ? AND albumId = ? AND position >= ?",
+                ) { statement ->
                     albums.forEach { album ->
                         statement.bind(1, album.sourceId)
                         statement.bind(2, album.id)
@@ -330,11 +355,11 @@ class SyncService(
                         statement.clearBindings()
                     }
                 }
-                connection.upsertChanged("album_artists", albumArtistKey, artists) { it.columns() }
+                connection.upsertChanged("library_album_artists", albumArtistKey, artists) { it.columns() }
                 // Labels and release types change no credits, so they do not count towards marking them stale.
                 val creditsChanged = connection.totalChanges() != before
-                connection.replacePositional("album_labels", albums, labels, { it.labels.size }) { it.columns() }
-                connection.replacePositional("album_release_types", albums, releaseTypes, { it.releaseTypes.size }) {
+                connection.replacePositional("library_album_labels", albums, labels, { it.labels.size }) { it.columns() }
+                connection.replacePositional("library_album_release_types", albums, releaseTypes, { it.releaseTypes.size }) {
                     it.columns()
                 }
                 if (creditsChanged) connection.markCreditsStale(albums.first().sourceId)
@@ -368,7 +393,7 @@ class SyncService(
         stale.chunked(DELETE_CHUNK).forEach { chunk ->
             db.useWriterConnection { connection ->
                 connection.immediateTransaction {
-                    connection.usePrepared("DELETE FROM discs WHERE sourceId = ? AND albumId = ? AND disc = ?") { statement ->
+                    connection.usePrepared("DELETE FROM library_discs WHERE sourceId = ? AND albumId = ? AND disc = ?") { statement ->
                         chunk.forEach { key ->
                             statement.bind(1, source.id)
                             statement.bind(2, key.albumId)
@@ -524,6 +549,7 @@ private fun Album.columns(): List<Pair<String, Any?>> =
         "albumArtistSort" to albumArtistSort,
         "musicBrainzId" to musicBrainzId,
         "compilation" to compilation?.let { if (it) 1L else 0L },
+        "libraryId" to libraryId,
     )
 
 private fun AlbumLabel.columns(): List<Pair<String, Any?>> =
@@ -598,6 +624,7 @@ private fun Song.columns(): List<Pair<String, Any?>> =
         "samplingRate" to samplingRate,
         "channelCount" to channelCount,
         "year" to year,
+        "libraryId" to libraryId,
     )
 
 private fun List<ArtistRef>.positions(): List<Pair<Long, ArtistRef>> =

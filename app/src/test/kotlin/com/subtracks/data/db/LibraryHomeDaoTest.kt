@@ -329,7 +329,7 @@ class LibraryHomeDaoTest {
     ) {
         db.useWriterConnection { connection ->
             connection.usePrepared(
-                "INSERT INTO song_genres (sourceId, songId, position, genre) " +
+                "INSERT INTO library_song_genres (sourceId, songId, position, genre) " +
                     "VALUES ($sourceId, '$songId', $position, '$genre')",
             ) { it.step() }
         }

@@ -701,7 +701,7 @@ val MIGRATION_35_36 =
             connection.execSQL("ALTER TABLE `artists` ADD COLUMN `artistImageUrl` TEXT")
             connection.execSQL("ALTER TABLE `artists` ADD COLUMN `coverArts` TEXT NOT NULL DEFAULT ''")
             connection.execSQL("ALTER TABLE `artists` ADD COLUMN `downloadedCoverArts` TEXT NOT NULL DEFAULT ''")
-            optimizeArtistSearchTriggers(connection)
+            optimizeArtistSearchTriggers(connection, "artists")
             backfillArtistArt(connection)
         }
     }
@@ -1031,17 +1031,20 @@ internal fun artistSearchTriggersOptimized(connection: SQLiteConnection): Boolea
     return triggers.size == 2 && triggers.all { it.contains("UPDATE OF `name`, `sortName`") }
 }
 
-internal fun optimizeArtistSearchTriggers(connection: SQLiteConnection) {
+internal fun optimizeArtistSearchTriggers(
+    connection: SQLiteConnection,
+    content: String = "library_artists",
+) {
     connection.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_artist_search_BEFORE_UPDATE")
     connection.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_artist_search_AFTER_UPDATE")
     connection.execSQL(
         "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_artist_search_BEFORE_UPDATE " +
-            "BEFORE UPDATE OF `name`, `sortName` ON `artists` BEGIN " +
+            "BEFORE UPDATE OF `name`, `sortName` ON `$content` BEGIN " +
             "DELETE FROM `artist_search` WHERE `rowid`=OLD.`rowid`; END",
     )
     connection.execSQL(
         "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_artist_search_AFTER_UPDATE " +
-            "AFTER UPDATE OF `name`, `sortName` ON `artists` BEGIN " +
+            "AFTER UPDATE OF `name`, `sortName` ON `$content` BEGIN " +
             "INSERT INTO `artist_search`(`rowid`, `name`, `sortName`) " +
             "VALUES (NEW.`rowid`, NEW.`name`, NEW.`sortName`); END",
     )
@@ -1053,7 +1056,7 @@ private suspend fun backfillArtistArt(connection: SQLiteConnection) {
         while (statement.step()) sourceIds += statement.getLong(0)
     }
     sourceIds.forEach { sourceId ->
-        connection.prepare(ARTIST_ART_UPDATE_SQL).use { statement ->
+        connection.prepare(ARTIST_ART_UPDATE_SQL.replace("library_artists AS artists", "artists")).use { statement ->
             statement.bindLong(1, sourceId)
             statement.step()
         }
@@ -1130,6 +1133,101 @@ val MIGRATION_64_65 =
         }
     }
 
+val MIGRATION_65_66 =
+    object : Migration(65, 66) {
+        override suspend fun migrate(connection: SQLiteConnection) {
+            connection.execSQL(
+                "CREATE TABLE IF NOT EXISTS `music_folders` (`sourceId` INTEGER NOT NULL, `id` TEXT NOT NULL, " +
+                    "`name` TEXT NOT NULL, `position` INTEGER NOT NULL, `enabled` INTEGER NOT NULL DEFAULT 1, " +
+                    "PRIMARY KEY(`sourceId`, `id`), " +
+                    "FOREIGN KEY(`sourceId`) REFERENCES `sources`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)",
+            )
+        }
+    }
+
+val MIGRATION_66_67 =
+    object : Migration(66, 67) {
+        override suspend fun migrate(connection: SQLiteConnection) {
+            for (table in listOf("albums", "songs")) {
+                connection.execSQL("ALTER TABLE `$table` ADD COLUMN `libraryId` TEXT")
+                connection.execSQL("CREATE INDEX `index_${table}_sourceId_libraryId` ON `$table` (`sourceId`, `libraryId`)")
+            }
+            connection.execSQL(
+                "CREATE TABLE `artist_libraries` (`sourceId` INTEGER NOT NULL, `artistId` TEXT NOT NULL, " +
+                    "`libraryId` TEXT NOT NULL, PRIMARY KEY(`sourceId`, `artistId`, `libraryId`), " +
+                    "FOREIGN KEY(`sourceId`) REFERENCES `sources`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)",
+            )
+        }
+    }
+
+val MIGRATION_67_68 =
+    object : Migration(67, 68) {
+        override suspend fun migrate(connection: SQLiteConnection) {
+            for (table in listOf(
+                "albums",
+                "songs",
+                "discs",
+                "album_artists",
+                "song_artists",
+                "song_genres",
+                "album_labels",
+                "album_release_types",
+            )) {
+                connection.execSQL("ALTER TABLE `$table` RENAME TO `library_$table`")
+            }
+
+            // ALTER TABLE retains rowids and foreign keys, but leaves the FTS content option unchanged.
+            for ((table, columns) in listOf(
+                "album" to listOf("name", "albumArtist", "sortName", "albumArtistSort"),
+                "song" to listOf("title", "artist", "sortName", "artistSort"),
+            )) {
+                val search = "${table}_search"
+                for (event in listOf("BEFORE_UPDATE", "BEFORE_DELETE", "AFTER_UPDATE", "AFTER_INSERT")) {
+                    connection.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_${search}_$event")
+                }
+                connection.execSQL("DROP TABLE $search")
+                createSearchIndex(connection, search, "library_${table}s", columns)
+            }
+            connection.execSQL("CREATE VIEW `albums` AS ${VISIBLE_ALBUMS_SQL}")
+            connection.execSQL("CREATE VIEW `songs` AS ${VISIBLE_SONGS_SQL}")
+            connection.execSQL("CREATE VIEW `discs` AS ${VISIBLE_DISCS_SQL}")
+            connection.execSQL("CREATE VIEW `album_artists` AS ${VISIBLE_ALBUM_ARTISTS_SQL}")
+            connection.execSQL("CREATE VIEW `song_artists` AS ${VISIBLE_SONG_ARTISTS_SQL}")
+            connection.execSQL("CREATE VIEW `song_genres` AS ${VISIBLE_SONG_GENRES_SQL}")
+            connection.execSQL("CREATE VIEW `album_labels` AS ${VISIBLE_ALBUM_LABELS_SQL}")
+            connection.execSQL("CREATE VIEW `album_release_types` AS ${VISIBLE_ALBUM_RELEASE_TYPES_SQL}")
+        }
+    }
+
+val MIGRATION_68_69 =
+    object : Migration(68, 69) {
+        override suspend fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE artists RENAME TO library_artists")
+            for (event in listOf("BEFORE_UPDATE", "BEFORE_DELETE", "AFTER_UPDATE", "AFTER_INSERT")) {
+                connection.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_artist_search_$event")
+            }
+            connection.execSQL("DROP TABLE artist_search")
+            createSearchIndex(connection, "artist_search", "library_artists", listOf("name", "sortName"))
+            optimizeArtistSearchTriggers(connection)
+            connection.execSQL("CREATE VIEW `artists` AS ${VISIBLE_ARTISTS_SQL.trim()}")
+            connection.prepare("SELECT DISTINCT sourceId FROM music_folders WHERE enabled = 0").use { sources ->
+                while (sources.step()) {
+                    val sourceId = sources.getLong(0)
+                    for (sql in listOf(ALBUM_PLAY_DATA_SQL, ARTIST_AGGREGATES_SQL, ARTIST_ART_UPDATE_SQL)) {
+                        connection.execSQL(sql.replace(":sourceId", sourceId.toString()))
+                    }
+                }
+            }
+        }
+    }
+
+val MIGRATION_69_70 =
+    object : Migration(69, 70) {
+        override suspend fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE fresh_releases ADD COLUMN localArtistIds TEXT NOT NULL DEFAULT '[]'")
+        }
+    }
+
 val MIGRATIONS: Array<Migration> =
     arrayOf(
         MIGRATION_1_2,
@@ -1196,4 +1294,9 @@ val MIGRATIONS: Array<Migration> =
         MIGRATION_62_63,
         MIGRATION_63_64,
         MIGRATION_64_65,
+        MIGRATION_65_66,
+        MIGRATION_66_67,
+        MIGRATION_67_68,
+        MIGRATION_68_69,
+        MIGRATION_69_70,
     )
