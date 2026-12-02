@@ -369,11 +369,30 @@ interface LibraryDao {
     @Query("UPDATE artists SET downloadedCoverArts = '' WHERE sourceId = :sourceId AND downloadedCoverArts != ''")
     suspend fun clearDownloadedArtistArt(sourceId: Long)
 
+    @Query("DELETE FROM artist_libraries WHERE sourceId = :sourceId")
+    suspend fun clearArtistLibraries(sourceId: Long)
+
+    @Query(
+        """
+        INSERT INTO artist_libraries (sourceId, artistId, libraryId)
+        SELECT a.sourceId, credit.artistId, a.libraryId
+        FROM albums a JOIN album_artists credit ON credit.sourceId = a.sourceId AND credit.albumId = a.id
+        WHERE a.sourceId = :sourceId AND a.libraryId IS NOT NULL
+        UNION
+        SELECT s.sourceId, credit.artistId, s.libraryId
+        FROM songs s JOIN song_artists credit ON credit.sourceId = s.sourceId AND credit.songId = s.id
+        WHERE s.sourceId = :sourceId AND s.libraryId IS NOT NULL
+        """,
+    )
+    suspend fun populateArtistLibraries(sourceId: Long)
+
     @Transaction
     suspend fun recomputeAggregates(sourceId: Long) {
         recomputeAlbumPlayData(sourceId)
         recomputeArtistAggregates(sourceId)
         recomputeArtistArt(sourceId)
+        clearArtistLibraries(sourceId)
+        populateArtistLibraries(sourceId)
     }
 
     /** Snapshots a play of a mirrored song into `play_events`; an unknown song records nothing. */

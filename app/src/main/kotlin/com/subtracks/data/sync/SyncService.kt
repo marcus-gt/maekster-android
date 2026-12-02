@@ -20,6 +20,11 @@ import com.subtracks.data.model.Song
 import com.subtracks.data.model.SongArtistRef
 import com.subtracks.data.model.SongGenre
 import com.subtracks.data.source.MusicSource
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import java.util.Arrays
 
 class SyncService(
@@ -34,12 +39,15 @@ class SyncService(
     private var pruned = 0
 
     suspend fun sync(): SyncSummary {
-        source.musicFolders()?.let { db.musicFolderDao().reconcile(source.id, it) }
+        val folderDao = db.musicFolderDao()
+        val discovered = source.musicFolders()
+        val folders = discovered?.also { folderDao.reconcile(source.id, it) } ?: folderDao.folders(source.id).first()
+        val libraryIds = folders.map { it.id }.distinct().takeIf { it.size > 1 } ?: listOf(null)
         val sources = db.sourcesDao()
         val wasStale = sources.creditsStale(source.id) ?: true
         val artistsChanged = syncArtists()
-        val albumsChanged = syncAlbums()
-        val songsChanged = syncSongs()
+        val albumsChanged = syncAlbums(libraryIds)
+        val songsChanged = syncSongs(libraryIds)
         optimize()
         if (artistsChanged || albumsChanged || songsChanged || wasStale) {
             recomputeAggregates()
@@ -74,12 +82,12 @@ class SyncService(
         return changed || pruned > prunedBefore
     }
 
-    private suspend fun syncAlbums(): Boolean {
+    private suspend fun syncAlbums(libraryIds: List<String?>): Boolean {
         val library = db.libraryDao()
         val seenAlbums = HashedIds()
         val seenDiscs = HashedIds()
         var changed = false
-        source.albums().collect { batch ->
+        libraryBatches(libraryIds, source::albums) { album, libraryId -> album.copy(libraryId = libraryId) }.collect { batch ->
             if (batch.isEmpty()) return@collect
             val discs =
                 batch.flatMap { album ->
@@ -105,11 +113,11 @@ class SyncService(
         return changed || pruned > prunedBefore
     }
 
-    private suspend fun syncSongs(): Boolean {
+    private suspend fun syncSongs(libraryIds: List<String?>): Boolean {
         val library = db.libraryDao()
         val seen = HashedIds()
         var changed = false
-        source.songs().collect { batch ->
+        libraryBatches(libraryIds, source::songs) { song, libraryId -> song.copy(libraryId = libraryId) }.collect { batch ->
             if (batch.isEmpty()) return@collect
             changed = writeSongs(batch) || changed
             batch.forEach { seen.add(idHash(it.id)) }
@@ -125,6 +133,18 @@ class SyncService(
             )
         return changed || pruned > prunedBefore
     }
+
+    private fun <T> libraryBatches(
+        libraryIds: List<String?>,
+        batches: (String?) -> Flow<List<T>>,
+        tag: (T, String?) -> T,
+    ): Flow<List<T>> =
+        flow {
+            for (libraryId in libraryIds) {
+                val rows = batches(libraryId)
+                emitAll(if (libraryId == null) rows else rows.map { batch -> batch.map { tag(it, libraryId) } })
+            }
+        }
 
     private suspend fun writeSongs(batch: List<Song>): Boolean {
         val names = batch.associate { it.id to it.genreNames() }
@@ -525,6 +545,7 @@ private fun Album.columns(): List<Pair<String, Any?>> =
         "albumArtistSort" to albumArtistSort,
         "musicBrainzId" to musicBrainzId,
         "compilation" to compilation?.let { if (it) 1L else 0L },
+        "libraryId" to libraryId,
     )
 
 private fun AlbumLabel.columns(): List<Pair<String, Any?>> =
@@ -599,6 +620,7 @@ private fun Song.columns(): List<Pair<String, Any?>> =
         "samplingRate" to samplingRate,
         "channelCount" to channelCount,
         "year" to year,
+        "libraryId" to libraryId,
     )
 
 private fun List<ArtistRef>.positions(): List<Pair<Long, ArtistRef>> =

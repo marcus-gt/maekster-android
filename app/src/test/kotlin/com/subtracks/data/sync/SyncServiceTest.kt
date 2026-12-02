@@ -87,6 +87,61 @@ class SyncServiceTest {
         }
 
     @Test
+    fun syncTagsBothFoldersAndRetagsAMovedAlbumWithoutPruning() =
+        runTest {
+            insertSource()
+            val main = MusicFolder(1, "main", "Main", 0)
+            val archive = MusicFolder(1, "archive", "Archive", 1)
+            val movedAlbum = album("al1")
+            val movedSong = song("s1")
+            val archiveAlbum = album("al2")
+            val archiveSong = song("s2").copy(albumId = "al2", artistId = "a2")
+            val source =
+                FakeMusicSource(
+                    artists = listOf(artist("a1"), artist("a2")),
+                    folders = listOf(main, archive),
+                    folderAlbums = mapOf(main.id to listOf(movedAlbum), archive.id to listOf(archiveAlbum)),
+                    folderSongs = mapOf(main.id to listOf(movedSong), archive.id to listOf(archiveSong)),
+                )
+            SyncService(db, source).sync()
+            assertEquals(listOf("al1:main", "al2:archive"), libraryAssignments("albums", "id"))
+            assertEquals(listOf("s1:main", "s2:archive"), libraryAssignments("songs", "id"))
+            assertEquals(listOf("a1:archive", "a1:main", "a2:archive"), libraryAssignments("artist_libraries", "artistId"))
+
+            assertEquals(1, db.musicFolderDao().setEnabled(1, archive.id, false))
+            source.folders = null
+            source.folderAlbums = mapOf(archive.id to listOf(movedAlbum, archiveAlbum))
+            source.folderSongs = mapOf(archive.id to listOf(movedSong, archiveSong))
+            assertEquals(0, SyncService(db, source).sync().pruned)
+            assertEquals(listOf("al1:archive", "al2:archive"), libraryAssignments("albums", "id"))
+            assertEquals(listOf("s1:archive", "s2:archive"), libraryAssignments("songs", "id"))
+            assertEquals(listOf("a1:archive", "a2:archive"), libraryAssignments("artist_libraries", "artistId"))
+
+            source.folders = listOf(archive)
+            source.albums = listOf(movedAlbum, archiveAlbum)
+            source.songs = listOf(movedSong, archiveSong)
+            SyncService(db, source).sync()
+            assertEquals(listOf("al1:null", "al2:null"), libraryAssignments("albums", "id"))
+            assertEquals(listOf("s1:null", "s2:null"), libraryAssignments("songs", "id"))
+            assertEquals(emptyList<String>(), libraryAssignments("artist_libraries", "artistId"))
+        }
+
+    private suspend fun libraryAssignments(
+        table: String,
+        idColumn: String,
+    ): List<String> =
+        db.useWriterConnection { connection ->
+            connection.usePrepared("SELECT $idColumn, libraryId FROM $table WHERE sourceId = 1 ORDER BY 1, 2") { rows ->
+                buildList {
+                    while (rows.step()) {
+                        val library = if (rows.isNull(1)) null else rows.getText(1)
+                        add("${rows.getText(0)}:$library")
+                    }
+                }
+            }
+        }
+
+    @Test
     fun togglingCannotDisableTheLastEnabledFolderEvenWithAnotherSourceEnabled() =
         runTest {
             insertSource()
@@ -2070,6 +2125,8 @@ private class FakeMusicSource(
     var songsFailure: Throwable? = null,
     private val batchSize: Int = 1000,
     var folders: List<MusicFolder>? = emptyList(),
+    var folderAlbums: Map<String, List<Album>> = emptyMap(),
+    var folderSongs: Map<String, List<Song>> = emptyMap(),
 ) : MusicSource {
     val requestedPlaylistIds = mutableListOf<List<String>>()
 
@@ -2092,6 +2149,11 @@ private class FakeMusicSource(
     override fun artists(): Flow<List<Artist>> = batches(artists)
 
     override fun albums(): Flow<List<Album>> = batches(albums)
+
+    override fun albums(libraryId: String?): Flow<List<Album>> =
+        if (libraryId == null) albums() else batches(folderAlbums[libraryId].orEmpty())
+
+    override fun songs(libraryId: String?): Flow<List<Song>> = if (libraryId == null) songs() else batches(folderSongs[libraryId].orEmpty())
 
     override fun songs(): Flow<List<Song>> =
         if (songsFailure == null) {

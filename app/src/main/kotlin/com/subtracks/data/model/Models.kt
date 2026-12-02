@@ -156,6 +156,7 @@ data class ArtistBio(
     indices = [
         Index("sourceId"),
         Index("sourceId", "artistId"),
+        Index("sourceId", "libraryId"),
         Index(name = "index_albums_name", value = ["sourceId", "sortName", "id"]),
         Index(name = "index_albums_name_plain", value = ["sourceId", "name", "id"]),
         Index(name = "index_albums_artist", value = ["sourceId", "albumArtistSort", "year", "sortName", "id"]),
@@ -211,6 +212,7 @@ data class Album(
     // Synced into album_labels and album_release_types, in the server's order.
     @Ignore val labels: List<String> = emptyList(),
     @Ignore val releaseTypes: List<String> = emptyList(),
+    val libraryId: String? = null,
 ) {
     val artistRefs: List<ArtistRef>
         get() =
@@ -328,6 +330,7 @@ data class PlaylistSong(
     ],
     indices = [
         Index("sourceId", "artistId"),
+        Index("sourceId", "libraryId"),
         Index(
             name = "index_songs_sourceId_albumId_order",
             value = ["sourceId", "albumId", "disc", "track", "id"],
@@ -375,6 +378,7 @@ data class Song(
     val samplingRate: Long? = null,
     val channelCount: Long? = null,
     val year: Long? = null,
+    val libraryId: String? = null,
 ) {
     val artistRefs: List<ArtistRef>
         get() =

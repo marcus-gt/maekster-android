@@ -1142,6 +1142,21 @@ val MIGRATION_65_66 =
         }
     }
 
+val MIGRATION_66_67 =
+    object : Migration(66, 67) {
+        override suspend fun migrate(connection: SQLiteConnection) {
+            for (table in listOf("albums", "songs")) {
+                connection.execSQL("ALTER TABLE `$table` ADD COLUMN `libraryId` TEXT")
+                connection.execSQL("CREATE INDEX `index_${table}_sourceId_libraryId` ON `$table` (`sourceId`, `libraryId`)")
+            }
+            connection.execSQL(
+                "CREATE TABLE `artist_libraries` (`sourceId` INTEGER NOT NULL, `artistId` TEXT NOT NULL, " +
+                    "`libraryId` TEXT NOT NULL, PRIMARY KEY(`sourceId`, `artistId`, `libraryId`), " +
+                    "FOREIGN KEY(`sourceId`) REFERENCES `sources`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)",
+            )
+        }
+    }
+
 val MIGRATIONS: Array<Migration> =
     arrayOf(
         MIGRATION_1_2,
@@ -1209,4 +1224,5 @@ val MIGRATIONS: Array<Migration> =
         MIGRATION_63_64,
         MIGRATION_64_65,
         MIGRATION_65_66,
+        MIGRATION_66_67,
     )

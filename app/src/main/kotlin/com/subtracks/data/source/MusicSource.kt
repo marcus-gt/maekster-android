@@ -36,7 +36,17 @@ interface MusicSource {
 
     fun albums(): Flow<List<Album>>
 
+    fun albums(libraryId: String?): Flow<List<Album>> {
+        require(libraryId == null)
+        return albums()
+    }
+
     fun songs(): Flow<List<Song>>
+
+    fun songs(libraryId: String?): Flow<List<Song>> {
+        require(libraryId == null)
+        return songs()
+    }
 
     fun playlists(): Flow<List<Playlist>>
 

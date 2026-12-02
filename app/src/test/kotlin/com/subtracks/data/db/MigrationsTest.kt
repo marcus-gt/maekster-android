@@ -28,6 +28,23 @@ class MigrationsTest {
             .sorted()
 
     @Test
+    fun libraryTagMigrationKeepsExistingMetadataUntagged() =
+        runTest {
+            driver.open(":memory:").use { connection ->
+                applySchema(connection, 66)
+                connection.execSQL("INSERT INTO sources (id, name, address, isActive, createdAt) VALUES (1, 's', 'http://s', 1, 0)")
+                connection.execSQL("INSERT INTO albums (sourceId, id, name, created, songCount) VALUES (1, 'a', 'Album', 0, 1)")
+                connection.execSQL("INSERT INTO songs (sourceId, id, title, albumId) VALUES (1, 's', 'Song', 'a')")
+
+                MIGRATION_66_67.migrate(connection)
+
+                assertEquals(1L, long(connection, "SELECT COUNT(*) FROM albums WHERE id = 'a' AND libraryId IS NULL"))
+                assertEquals(1L, long(connection, "SELECT COUNT(*) FROM songs WHERE albumId = 'a' AND libraryId IS NULL"))
+                assertEquals(0L, long(connection, "SELECT COUNT(*) FROM artist_libraries"))
+            }
+        }
+
+    @Test
     fun musicFolderMigrationPreservesSourcesAndCascadesPerServer() =
         runTest {
             driver.open(":memory:").use { connection ->

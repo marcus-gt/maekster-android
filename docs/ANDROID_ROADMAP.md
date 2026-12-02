@@ -1007,7 +1007,7 @@ in table order; each issue states its gate, acceptance criteria and handoff name
 |---|---|---|---|
 | LIB-01 | [Verify server library behaviour and the visibility mechanism](https://github.com/marcus-gt/maekster-android/issues/75) | None (spike; records D21) | Complete |
 | LIB-02 | [Mirror the server's libraries with an enabled flag](https://github.com/marcus-gt/maekster-android/issues/76) | LIB-01 | Complete |
-| LIB-03 | [Tag albums and songs with their library during sync](https://github.com/marcus-gt/maekster-android/issues/77) | LIB-02 | Not started |
+| LIB-03 | [Tag albums and songs with their library during sync](https://github.com/marcus-gt/maekster-android/issues/77) | LIB-02 | Complete |
 | LIB-04 | [Hide albums and songs from disabled libraries](https://github.com/marcus-gt/maekster-android/issues/78) | LIB-03 | Not started |
 | LIB-05 | [Artists and aggregates follow the enabled libraries](https://github.com/marcus-gt/maekster-android/issues/83) | LIB-04 | Not started |
 | LIB-06 | [Settings: turn libraries on and off](https://github.com/marcus-gt/maekster-android/issues/85) | LIB-05 | Not started |

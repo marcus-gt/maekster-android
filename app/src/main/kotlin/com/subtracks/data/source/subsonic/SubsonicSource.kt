@@ -111,7 +111,9 @@ class SubsonicSource(
             create = { SubsonicXml.artist(id, it) },
         ).map { batch -> batch.filter { it.id.isNotEmpty() } }
 
-    override fun albums(): Flow<List<Album>> =
+    override fun albums(): Flow<List<Album>> = albums(null)
+
+    override fun albums(libraryId: String?): Flow<List<Album>> =
         flow {
             var offset = 0
             var pages = 0
@@ -119,7 +121,7 @@ class SubsonicSource(
                 var raw = 0
                 entityBatches(
                     method = "getAlbumList2",
-                    params = page("newest", offset),
+                    params = page("newest", offset).inLibrary(libraryId),
                     tag = "album",
                     create = { SubsonicXml.albumDraft(id, it) },
                     onChild = SubsonicXml::albumChild,
@@ -139,12 +141,14 @@ class SubsonicSource(
             }
         }.flowOn(Dispatchers.IO).buffer(1)
 
-    override fun songs(): Flow<List<Song>> =
+    override fun songs(): Flow<List<Song>> = songs(null)
+
+    override fun songs(libraryId: String?): Flow<List<Song>> =
         flow {
             if (supportsEmptyQuerySearch()) {
-                emitAll(searchSongs())
+                emitAll(searchSongs(libraryId))
             } else {
-                emitAll(albumSongs())
+                emitAll(albumSongs(libraryId))
             }
         }.flowOn(Dispatchers.IO).buffer(1)
 
@@ -209,7 +213,7 @@ class SubsonicSource(
         )
     }
 
-    private fun searchSongs(): Flow<List<Song>> =
+    private fun searchSongs(libraryId: String?): Flow<List<Song>> =
         flow {
             var offset = 0
             var pages = 0
@@ -224,7 +228,7 @@ class SubsonicSource(
                             "songOffset" to offset.toString(),
                             "artistCount" to "0",
                             "albumCount" to "0",
-                        ),
+                        ).inLibrary(libraryId),
                     tag = "song",
                     create = { SubsonicXml.songDraft(id, it) },
                     onChild = SubsonicXml::songChild,
@@ -243,7 +247,7 @@ class SubsonicSource(
             }
         }
 
-    private fun albumSongs(): Flow<List<Song>> =
+    private fun albumSongs(libraryId: String?): Flow<List<Song>> =
         channelFlow {
             val permits = Semaphore(maxConcurrentFetches)
             val lock = Mutex()
@@ -270,7 +274,7 @@ class SubsonicSource(
                 val albums = ArrayList<String>(PAGE_SIZE)
                 entityBatches(
                     method = "getAlbumList2",
-                    params = page("alphabeticalByName", offset),
+                    params = page("alphabeticalByName", offset).inLibrary(libraryId),
                     tag = "album",
                     create = { it.attr("id") },
                 ).collect { batch ->
@@ -372,6 +376,9 @@ class SubsonicSource(
             }
             flush()
         }.flowOn(Dispatchers.IO).buffer(1)
+
+    private fun Map<String, String>.inLibrary(libraryId: String?): Map<String, String> =
+        if (libraryId == null) this else this + ("musicFolderId" to libraryId)
 
     private fun page(
         type: String,

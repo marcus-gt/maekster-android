@@ -10,6 +10,7 @@ import com.subtracks.data.model.AlbumReleaseType
 import com.subtracks.data.model.AlbumSearch
 import com.subtracks.data.model.Artist
 import com.subtracks.data.model.ArtistBio
+import com.subtracks.data.model.ArtistLibrary
 import com.subtracks.data.model.ArtistRefsConverter
 import com.subtracks.data.model.ArtistSearch
 import com.subtracks.data.model.ArtworkSeed
@@ -63,6 +64,7 @@ import com.subtracks.data.model.UpNextEntry
     entities = [
         Source::class,
         MusicFolder::class,
+        ArtistLibrary::class,
         SubsonicSource::class,
         SourceHeader::class,
         AudioMuseConfig::class,
@@ -110,7 +112,7 @@ import com.subtracks.data.model.UpNextEntry
         TopSong::class,
         TopSongsFetch::class,
     ],
-    version = 66,
+    version = 67,
     exportSchema = true,
 )
 @ColumnTypeConverters(

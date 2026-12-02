@@ -76,6 +76,68 @@ class SubsonicSourceTest {
     private fun musicFolderSource() = SubsonicSource(1, SubsonicClient(server.url("/"), "user", "pass", false, OkHttpClient()))
 
     @Test
+    fun scopedSearchAndAlbumPagesSendTheOpaqueFolderId() =
+        runBlocking {
+            val source = musicFolderSource()
+            val empty = MockResponse().setBody("""<subsonic-response status="ok"/>""")
+            server.enqueue(empty)
+            server.enqueue(empty)
+            source.albums("archive/0").toList()
+            source.albums().toList()
+            assertEquals("archive/0", server.takeRequest().requestUrl?.queryParameter("musicFolderId"))
+            assertNull(server.takeRequest().requestUrl?.queryParameter("musicFolderId"))
+
+            val songs = """<subsonic-response status="ok"><searchResult3><song id="s1" title="Song"/></searchResult3></subsonic-response>"""
+            repeat(3) { server.enqueue(MockResponse().setBody(songs)) }
+            assertEquals(
+                listOf("s1"),
+                source
+                    .songs("archive/0")
+                    .toList()
+                    .flatten()
+                    .map { it.id },
+            )
+            assertEquals(
+                listOf("s1"),
+                source
+                    .songs()
+                    .toList()
+                    .flatten()
+                    .map { it.id },
+            )
+            assertNull(server.takeRequest().requestUrl?.queryParameter("musicFolderId"))
+            assertEquals("archive/0", server.takeRequest().requestUrl?.queryParameter("musicFolderId"))
+            assertNull(server.takeRequest().requestUrl?.queryParameter("musicFolderId"))
+        }
+
+    @Test
+    fun scopedFallbackGetsSongsFromTheAlbumsInThatFolder() =
+        runBlocking {
+            server.enqueue(MockResponse().setBody("""<subsonic-response status="ok"/>"""))
+            server.enqueue(
+                MockResponse().setBody(
+                    """<subsonic-response status="ok"><albumList2><album id="album-b"/></albumList2></subsonic-response>""",
+                ),
+            )
+            server.enqueue(
+                MockResponse().setBody(
+                    """<subsonic-response status="ok"><album id="album-b"><song id="song-b"/></album></subsonic-response>""",
+                ),
+            )
+            assertEquals(
+                listOf("song-b"),
+                musicFolderSource()
+                    .songs("B")
+                    .toList()
+                    .flatten()
+                    .map { it.id },
+            )
+            assertNull(server.takeRequest().requestUrl?.queryParameter("musicFolderId"))
+            assertEquals("B", server.takeRequest().requestUrl?.queryParameter("musicFolderId"))
+            assertEquals("album-b", server.takeRequest().requestUrl?.queryParameter("id"))
+        }
+
+    @Test
     fun getSongsFallsBackToAlbumsWhenEmptySearchUnsupported() =
         runBlocking {
             server.dispatcher =
