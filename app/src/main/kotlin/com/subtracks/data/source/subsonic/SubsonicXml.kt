@@ -8,6 +8,7 @@ import com.subtracks.data.lyrics.LyricsLine
 import com.subtracks.data.model.Album
 import com.subtracks.data.model.Artist
 import com.subtracks.data.model.ArtistRef
+import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.Playlist
 import com.subtracks.data.model.PlaylistSong
 import com.subtracks.data.model.Song
@@ -217,6 +218,20 @@ object SubsonicXml {
         parse(input, handler)
         return handler.result
     }
+
+    internal fun musicFolders(
+        sourceId: Long,
+        input: InputStream,
+    ): List<MusicFolder> =
+        buildList {
+            readEntities(
+                input,
+                entityTag = "musicFolder",
+                create = { it.attr("id") to it.attr("name") },
+            ) { (id, name) ->
+                if (id.isNotBlank()) add(MusicFolder(sourceId, id, name, size))
+            }
+        }
 
     internal fun artistBiography(input: InputStream): String? {
         val handler = ArtistBiographyHandler()

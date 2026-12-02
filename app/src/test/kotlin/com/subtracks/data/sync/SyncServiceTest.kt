@@ -16,12 +16,14 @@ import com.subtracks.data.model.ArtistRef
 import com.subtracks.data.model.DiscKey
 import com.subtracks.data.model.DownloadStatus
 import com.subtracks.data.model.ListDownloadStatus
+import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.Playlist
 import com.subtracks.data.model.PlaylistSong
 import com.subtracks.data.model.Song
 import com.subtracks.data.model.SongDownload
 import com.subtracks.data.model.Source
 import com.subtracks.data.prefs.ArtistSort
+import com.subtracks.data.repo.MusicFolderRepository
 import com.subtracks.data.source.MusicSource
 import com.subtracks.data.source.StarType
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -49,6 +52,60 @@ class SyncServiceTest {
     fun tearDown() {
         db.close()
     }
+
+    @Test
+    fun syncRefreshesFoldersWithoutOverwritingChoicesOrTouchingOtherSources() =
+        runTest {
+            insertSource()
+            insertSource(id = 2)
+            val repo = MusicFolderRepository(db.musicFolderDao())
+            val main = MusicFolder(1, "main", "Main", 0)
+            val archive = MusicFolder(1, "archive", "Archive", 1)
+            val other = main.copy(sourceId = 2)
+            val source = FakeMusicSource(folders = listOf(main, archive))
+
+            SyncService(db, FakeMusicSource(id = 2, folders = listOf(other))).sync()
+            SyncService(db, source).sync()
+            assertEquals(listOf(main, archive), repo.folders(1).first())
+            assertTrue(repo.setEnabled(1, archive.id, false))
+
+            val renamed = archive.copy(name = "Old Music", position = 0)
+            val added = MusicFolder(1, "new", "New Music", 1)
+            source.folders = listOf(renamed, added)
+            SyncService(db, source).sync()
+            val expected = listOf(renamed.copy(enabled = false), added)
+            assertEquals(expected, repo.folders(1).first())
+            assertEquals(listOf(other), repo.folders(2).first())
+
+            source.folders = null
+            SyncService(db, source).sync()
+            assertEquals(expected, repo.folders(1).first())
+
+            source.folders = emptyList()
+            SyncService(db, source).sync()
+            assertTrue(repo.folders(1).first().isEmpty())
+        }
+
+    @Test
+    fun togglingCannotDisableTheLastEnabledFolderEvenWithAnotherSourceEnabled() =
+        runTest {
+            insertSource()
+            insertSource(id = 2)
+            val main = MusicFolder(1, "main", "Main", 0)
+            val archive = MusicFolder(1, "archive", "Archive", 1)
+            val dao = db.musicFolderDao()
+            dao.reconcile(1, listOf(main, archive))
+            dao.reconcile(2, listOf(main.copy(sourceId = 2)))
+            val repo = MusicFolderRepository(dao)
+
+            assertTrue(repo.setEnabled(1, archive.id, false))
+            assertFalse(repo.setEnabled(1, main.id, false))
+            assertEquals(listOf(main, archive.copy(enabled = false)), repo.folders(1).first())
+
+            assertTrue(repo.setEnabled(1, archive.id, true))
+            assertTrue(repo.setEnabled(1, main.id, false))
+            assertEquals(listOf(main.copy(enabled = false), archive), repo.folders(1).first())
+        }
 
     @Test
     fun syncInsertsAndPrunesRemovedRows() =
@@ -2012,8 +2069,11 @@ private class FakeMusicSource(
     var playlistSongs: List<PlaylistSong> = emptyList(),
     var songsFailure: Throwable? = null,
     private val batchSize: Int = 1000,
+    var folders: List<MusicFolder>? = emptyList(),
 ) : MusicSource {
     val requestedPlaylistIds = mutableListOf<List<String>>()
+
+    override suspend fun musicFolders(): List<MusicFolder>? = folders
 
     override suspend fun ping() = Unit
 

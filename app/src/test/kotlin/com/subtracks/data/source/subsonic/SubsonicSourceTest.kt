@@ -40,6 +40,42 @@ class SubsonicSourceTest {
     }
 
     @Test
+    fun musicFoldersKeepsOpaqueIdsAndServerOrder() =
+        runBlocking {
+            server.enqueue(
+                MockResponse().setBody(
+                    """<subsonic-response status="ok"><musicFolders>
+                       <musicFolder id="music-01" name="Main"/><musicFolder id="0" name="Archive"/>
+                       </musicFolders></subsonic-response>""",
+                ),
+            )
+            assertEquals(
+                listOf(
+                    com.subtracks.data.model
+                        .MusicFolder(1, "music-01", "Main", 0),
+                    com.subtracks.data.model
+                        .MusicFolder(1, "0", "Archive", 1),
+                ),
+                musicFolderSource().musicFolders(),
+            )
+            assertEquals("/rest/getMusicFolders.view", server.takeRequest().requestUrl?.encodedPath)
+        }
+
+    @Test
+    fun musicFolderDiscoveryDistinguishesAnEmptyResponseFromFailure() =
+        runBlocking {
+            server.enqueue(MockResponse().setBody("""<subsonic-response status="ok"><musicFolders/></subsonic-response>"""))
+            server.enqueue(MockResponse().setBody("""<subsonic-response status="failed"><error code="0"/></subsonic-response>"""))
+            server.enqueue(MockResponse().setResponseCode(404))
+            val source = musicFolderSource()
+            assertEquals(emptyList<com.subtracks.data.model.MusicFolder>(), source.musicFolders())
+            assertNull(source.musicFolders())
+            assertNull(source.musicFolders())
+        }
+
+    private fun musicFolderSource() = SubsonicSource(1, SubsonicClient(server.url("/"), "user", "pass", false, OkHttpClient()))
+
+    @Test
     fun getSongsFallsBackToAlbumsWhenEmptySearchUnsupported() =
         runBlocking {
             server.dispatcher =

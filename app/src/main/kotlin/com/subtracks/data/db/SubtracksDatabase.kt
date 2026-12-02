@@ -24,6 +24,7 @@ import com.subtracks.data.model.DownloadStatusConverter
 import com.subtracks.data.model.FreshRelease
 import com.subtracks.data.model.FreshReleaseState
 import com.subtracks.data.model.MusicBrainzName
+import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.PendingAction
 import com.subtracks.data.model.PendingActionKindConverter
 import com.subtracks.data.model.PendingListen
@@ -61,6 +62,7 @@ import com.subtracks.data.model.UpNextEntry
 @Database(
     entities = [
         Source::class,
+        MusicFolder::class,
         SubsonicSource::class,
         SourceHeader::class,
         AudioMuseConfig::class,
@@ -108,7 +110,7 @@ import com.subtracks.data.model.UpNextEntry
         TopSong::class,
         TopSongsFetch::class,
     ],
-    version = 65,
+    version = 66,
     exportSchema = true,
 )
 @ColumnTypeConverters(
@@ -124,6 +126,8 @@ abstract class SubtracksDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
 
     abstract fun sourcesDao(): SourcesDao
+
+    abstract fun musicFolderDao(): MusicFolderDao
 
     abstract fun audioMuseConfigDao(): AudioMuseConfigDao
 

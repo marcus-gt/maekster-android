@@ -34,6 +34,7 @@ class SyncService(
     private var pruned = 0
 
     suspend fun sync(): SyncSummary {
+        source.musicFolders()?.let { db.musicFolderDao().reconcile(source.id, it) }
         val sources = db.sourcesDao()
         val wasStale = sources.creditsStale(source.id) ?: true
         val artistsChanged = syncArtists()

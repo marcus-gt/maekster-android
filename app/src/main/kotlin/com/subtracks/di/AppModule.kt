@@ -163,6 +163,10 @@ fun appModule(
             scope = get(),
         )
     }
+    single {
+        com.subtracks.data.repo
+            .MusicFolderRepository(get<SubtracksDatabase>().musicFolderDao())
+    }
     single<ServerActionSink> {
         PendingServerActionSink(
             delegate = NetworkServerActionSink(get()),

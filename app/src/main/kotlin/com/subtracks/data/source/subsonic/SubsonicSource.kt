@@ -4,6 +4,7 @@ import com.subtracks.R
 import com.subtracks.UiMessage
 import com.subtracks.data.model.Album
 import com.subtracks.data.model.Artist
+import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.Playlist
 import com.subtracks.data.model.PlaylistSong
 import com.subtracks.data.model.Song
@@ -51,6 +52,17 @@ class SubsonicSource(
     override suspend fun ping() {
         withContext(Dispatchers.IO) { client.check("ping") }
     }
+
+    override suspend fun musicFolders(): List<MusicFolder>? =
+        withContext(Dispatchers.IO) {
+            try {
+                client.stream("getMusicFolders") { SubsonicXml.musicFolders(id, it) }
+            } catch (_: SubsonicException) {
+                null
+            } catch (_: IOException) {
+                null
+            }
+        }
 
     override suspend fun setStar(
         type: StarType,

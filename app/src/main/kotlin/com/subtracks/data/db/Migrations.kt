@@ -1130,6 +1130,18 @@ val MIGRATION_64_65 =
         }
     }
 
+val MIGRATION_65_66 =
+    object : Migration(65, 66) {
+        override suspend fun migrate(connection: SQLiteConnection) {
+            connection.execSQL(
+                "CREATE TABLE IF NOT EXISTS `music_folders` (`sourceId` INTEGER NOT NULL, `id` TEXT NOT NULL, " +
+                    "`name` TEXT NOT NULL, `position` INTEGER NOT NULL, `enabled` INTEGER NOT NULL DEFAULT 1, " +
+                    "PRIMARY KEY(`sourceId`, `id`), " +
+                    "FOREIGN KEY(`sourceId`) REFERENCES `sources`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE)",
+            )
+        }
+    }
+
 val MIGRATIONS: Array<Migration> =
     arrayOf(
         MIGRATION_1_2,
@@ -1196,4 +1208,5 @@ val MIGRATIONS: Array<Migration> =
         MIGRATION_62_63,
         MIGRATION_63_64,
         MIGRATION_64_65,
+        MIGRATION_65_66,
     )

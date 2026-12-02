@@ -28,6 +28,30 @@ class MigrationsTest {
             .sorted()
 
     @Test
+    fun musicFolderMigrationPreservesSourcesAndCascadesPerServer() =
+        runTest {
+            driver.open(":memory:").use { connection ->
+                applySchema(connection, 65)
+                connection.execSQL("PRAGMA foreign_keys = ON")
+                connection.execSQL(
+                    "INSERT INTO sources (id, name, address, isActive, createdAt) " +
+                        "VALUES (1, 'first', 'http://first', 1, 0), (2, 'second', 'http://second', 0, 0)",
+                )
+                MIGRATION_65_66.migrate(connection)
+                assertEquals(2L, long(connection, "SELECT COUNT(*) FROM sources"))
+                assertEquals(0L, long(connection, "SELECT COUNT(*) FROM music_folders"))
+                connection.execSQL(
+                    "INSERT INTO music_folders (sourceId, id, name, position) " +
+                        "VALUES (1, '0', 'Main', 0), (2, '0', 'Other', 0)",
+                )
+                assertEquals(2L, long(connection, "SELECT COUNT(*) FROM music_folders WHERE enabled = 1"))
+                connection.execSQL("DELETE FROM sources WHERE id = 1")
+                assertEquals(0L, long(connection, "SELECT COUNT(*) FROM music_folders WHERE sourceId = 1"))
+                assertEquals(1L, long(connection, "SELECT COUNT(*) FROM music_folders WHERE sourceId = 2"))
+            }
+        }
+
+    @Test
     fun sourceLabelMigrationKeepsTheExistingPlaybackCursor() =
         runTest {
             driver.open(":memory:").use { connection ->

@@ -2,6 +2,7 @@ package com.subtracks.data.source
 
 import com.subtracks.data.model.Album
 import com.subtracks.data.model.Artist
+import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.Playlist
 import com.subtracks.data.model.PlaylistSong
 import com.subtracks.data.model.Song
@@ -13,6 +14,9 @@ interface MusicSource {
     val id: Long
 
     suspend fun ping()
+
+    /** Null means discovery failed, so sync should retain its previous snapshot. */
+    suspend fun musicFolders(): List<MusicFolder>? = emptyList()
 
     suspend fun setStar(
         type: StarType,
