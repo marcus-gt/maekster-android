@@ -1209,7 +1209,7 @@ val MIGRATION_68_69 =
             connection.execSQL("DROP TABLE artist_search")
             createSearchIndex(connection, "artist_search", "library_artists", listOf("name", "sortName"))
             optimizeArtistSearchTriggers(connection)
-            connection.execSQL("CREATE VIEW `artists` AS $VISIBLE_ARTISTS_SQL")
+            connection.execSQL("CREATE VIEW `artists` AS ${VISIBLE_ARTISTS_SQL.trim()}")
             connection.prepare("SELECT DISTINCT sourceId FROM music_folders WHERE enabled = 0").use { sources ->
                 while (sources.step()) {
                     val sourceId = sources.getLong(0)

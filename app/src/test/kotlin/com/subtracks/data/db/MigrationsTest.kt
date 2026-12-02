@@ -299,6 +299,29 @@ class MigrationsTest {
         }
 
     @Test
+    fun theMigrationChainCreatesViewsRoomAcceptsVerbatim() =
+        runTest {
+            driver.open(":memory:").use { migrated ->
+                applySchema(migrated, versions.first())
+                MIGRATIONS.sortedBy { it.startVersion }.forEach { it.migrate(migrated) }
+
+                val views = readSchema(versions.last()).getJSONObject("database").optJSONArray("views")
+                val expected =
+                    (0 until (views?.length() ?: 0)).associate { i ->
+                        val view = checkNotNull(views).getJSONObject(i)
+                        val name = view.getString("viewName")
+                        name to view.getString("createSql").replace("\${VIEW_NAME}", name)
+                    }
+                val actual = mutableMapOf<String, String>()
+                migrated.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'view'").use { statement ->
+                    while (statement.step()) actual[statement.getText(0)] = statement.getText(1)
+                }
+                assertTrue(expected.isNotEmpty())
+                assertEquals(expected, actual)
+            }
+        }
+
+    @Test
     fun theLibrarySortIndicesInheritCaseInsensitiveCollationAndDirection() =
         runTest {
             driver.open(":memory:").use { migrated ->

@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">mækster</string>
+    <string name="settings_libraries_title">Libraries</string>
+    <string name="settings_libraries_summary">Choose which libraries to show from the active server</string>
+    <string name="settings_libraries_retained">Hidden libraries stay synced, and their downloads stay on this device.</string>
+    <string name="settings_libraries_last_enabled">Keep at least one library visible.</string>
+    <string name="settings_libraries_shown">Showing %1$s</string>
+    <string name="settings_libraries_hidden">Hid %1$s</string>
+    <string name="settings_libraries_update_failed">Couldn’t change library visibility.</string>
     <string name="home_section_favorite_albums">Your favorite albums</string>
     <string name="home_pinned">Pinned</string>
     <string name="playback_waiting_preparing">Preparing</string>

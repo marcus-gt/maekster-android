@@ -21,4 +21,6 @@
 - The final run passed `:app:ktlintFormat`, `:app:assembleDebug`, the full `:app:testDebugUnitTest` suite, `:app:ktlintCheck` and `:app:lintDebug` using the Gradle wrapper and Android Studio JBR. The tests cover offline disable and re-enable, artist list and FTS, Home Artist picks and radio queries, featured credits, artist pages, album play data, artwork and retained downloads.
 - Nix was unavailable on PATH, so the live-server integration suite was skipped. Physical-device verification was skipped.
 
+**Post-completion fix (LIB-06):** `MIGRATION_68_69` created the `artists` view from the untrimmed constant, so Room's verbatim view check crashed every upgraded install. Tests missed it because they checked only tables. LIB-06 fixed it with `.trim()` and added a view-verbatim migration test. See [LIB-06](LIB-06-libraries-settings.md).
+
 Started from clean `feature/library-selection` at `c4b5a89b`. Next is LIB-06, [Settings library toggles](https://github.com/marcus-gt/maekster-android/issues/85).

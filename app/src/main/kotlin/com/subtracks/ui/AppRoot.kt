@@ -119,6 +119,7 @@ import com.subtracks.ui.playlist.QuickPlaylistMenuRoute
 import com.subtracks.ui.playlist.QuickPlaylistPickerRoute
 import com.subtracks.ui.search.SearchRoute
 import com.subtracks.ui.settings.AddSourceRoute
+import com.subtracks.ui.settings.LibrariesSettingsRoute
 import com.subtracks.ui.settings.LicensesRoute
 import com.subtracks.ui.settings.SettingsPage
 import com.subtracks.ui.settings.SettingsRoute
@@ -689,6 +690,10 @@ private fun MainNavigation() {
                             arguments = listOf(navArgument("page") { type = NavType.StringType }),
                         ) { entry ->
                             val page = settingsPageFor(entry.arguments?.getString("page")) ?: return@composable
+                            if (page == SettingsPage.Libraries) {
+                                LibrariesSettingsRoute(onBack = { navController.popBackStack() })
+                                return@composable
+                            }
                             SettingsRoute(
                                 onAddServer = { navController.navigate(Routes.ADD_SERVER) },
                                 onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
