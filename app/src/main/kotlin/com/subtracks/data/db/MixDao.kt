@@ -188,14 +188,23 @@ interface MixDao {
         downloadedOnly: Boolean,
     ): List<MixCandidate>
 
+    @Query("SELECT id, artistId FROM library_songs WHERE sourceId = :sourceId AND id IN (:ids)")
+    suspend fun mirroredCandidatesForCache(
+        sourceId: Long,
+        ids: List<String>,
+    ): List<MixCandidate>
+
     @Query(
-        "SELECT songId AS id, artistId FROM similar_songs " +
-            "WHERE sourceId = :sourceId AND seedKind = :seedKind AND seedId = :seedId ORDER BY position",
+        "SELECT s.id, s.artistId FROM similar_songs cached " +
+            "JOIN songs s ON s.sourceId = cached.sourceId AND s.id = cached.songId " +
+            "WHERE cached.sourceId = :sourceId AND cached.seedKind = :seedKind AND cached.seedId = :seedId " +
+            "AND $DOWNLOADED ORDER BY cached.position",
     )
     suspend fun cachedSimilar(
         sourceId: Long,
         seedKind: String,
         seedId: String,
+        downloadedOnly: Boolean = false,
     ): List<MixCandidate>
 
     @Query("DELETE FROM similar_songs WHERE sourceId = :sourceId AND seedKind = :seedKind AND seedId = :seedId")

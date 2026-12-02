@@ -123,7 +123,7 @@ import com.subtracks.data.model.UpNextEntry
         VisibleAlbumLabel::class,
         VisibleAlbumReleaseType::class,
     ],
-    version = 69,
+    version = 70,
     exportSchema = true,
 )
 @ColumnTypeConverters(

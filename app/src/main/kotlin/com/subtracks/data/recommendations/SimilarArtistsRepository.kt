@@ -38,6 +38,11 @@ class SimilarArtistsRepository(
         val seen = mutableSetOf<String>()
         return candidates.mapNotNull { candidate ->
             val byId = candidate.serverId?.let { library.artistOnce(sourceId, it) }
+            if (byId == null &&
+                library.matchesHiddenRecommendation(sourceId, candidate.serverId, candidate.musicBrainzId, candidate.name)
+            ) {
+                return@mapNotNull null
+            }
             val byMbid =
                 if (byId == null) {
                     candidate.musicBrainzId?.let { library.artistsByMusicBrainzId(sourceId, it).singleOrNull() }

@@ -1145,6 +1145,27 @@ interface LibraryDao {
         name: String,
     ): List<Artist>
 
+    @Query(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM library_artists mirrored WHERE mirrored.sourceId = :sourceId
+              AND (mirrored.id = :serverId
+                   OR mirrored.musicBrainzId = :mbid COLLATE NOCASE
+                   OR (mirrored.name = :name COLLATE NOCASE AND
+                       (:mbid IS NULL OR mirrored.musicBrainzId IS NULL)))
+              AND NOT EXISTS (
+                  SELECT 1 FROM artists visible WHERE visible.sourceId = mirrored.sourceId AND visible.id = mirrored.id
+              )
+        )
+        """,
+    )
+    suspend fun matchesHiddenRecommendation(
+        sourceId: Long,
+        serverId: String?,
+        mbid: String?,
+        name: String,
+    ): Boolean
+
     @Query("SELECT $ARTIST_COLUMNS FROM artists WHERE sourceId = :sourceId AND id = :artistId")
     fun artist(
         sourceId: Long,

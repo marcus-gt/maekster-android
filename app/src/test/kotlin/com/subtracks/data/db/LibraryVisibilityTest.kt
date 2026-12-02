@@ -202,6 +202,7 @@ class LibraryVisibilityTest {
                 "LibraryDao.kt" to
                     setOf(
                         "FROM library_artists AS artists",
+                        "FROM library_artists mirrored WHERE mirrored.sourceId = :sourceId",
                         "SELECT id FROM library_artists WHERE sourceId = :sourceId AND id > :afterId",
                         "FROM library_album_artists WHERE sourceId = artists.sourceId",
                         "FROM library_song_artists WHERE sourceId = artists.sourceId",
@@ -220,6 +221,7 @@ class LibraryVisibilityTest {
                         "FROM library_songs songs ",
                         "LEFT JOIN library_albums albums ON albums.sourceId = songs.sourceId",
                     ),
+                "MixDao.kt" to setOf("SELECT id, artistId FROM library_songs WHERE sourceId = :sourceId AND id IN (:ids)"),
                 "SyncService.kt" to setOf("SELECT id, sortName FROM library_artists"),
                 "DownloadDao.kt" to
                     setOf(
