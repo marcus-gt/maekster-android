@@ -234,9 +234,9 @@ class AlbumCollectionDaoTest {
             dao.upsertSongs(extraIds.map { song.copy(id = it, albumId = it) })
             db.useWriterConnection { dbConnection ->
                 extraIds.zip(extraGenres).forEach { (id, genre) ->
-                    dbConnection.usePrepared("INSERT INTO song_genres VALUES ($source, '$id', 0, '$genre')") { it.step() }
+                    dbConnection.usePrepared("INSERT INTO library_song_genres VALUES ($source, '$id', 0, '$genre')") { it.step() }
                 }
-                dbConnection.usePrepared("INSERT INTO song_genres VALUES ($source, 'extra', 3, 'Jazz')") { it.step() }
+                dbConnection.usePrepared("INSERT INTO library_song_genres VALUES ($source, 'extra', 3, 'Jazz')") { it.step() }
             }
             val mapping = genreMapping(dao.genreTags(source).first())
 
@@ -277,7 +277,7 @@ class AlbumCollectionDaoTest {
             dao.upsertSongs(extraIds.map { song.copy(id = it, albumId = it) })
             db.useWriterConnection { dbConnection ->
                 extraIds.zip(extraGenres).forEach { (id, genre) ->
-                    dbConnection.usePrepared("INSERT INTO song_genres VALUES ($source, '$id', 0, '$genre')") { it.step() }
+                    dbConnection.usePrepared("INSERT INTO library_song_genres VALUES ($source, '$id', 0, '$genre')") { it.step() }
                 }
             }
             val mapping = genreMapping(dao.genreTags(source).first())
@@ -334,18 +334,18 @@ class AlbumCollectionDaoTest {
         )
         db.useWriterConnection { connection ->
             listOf(
-                "INSERT INTO song_genres VALUES ($source, 'new', 0, 'Rock')",
-                "INSERT INTO song_genres VALUES ($source, 'old', 0, 'rock')",
-                "INSERT INTO song_genres VALUES ($source, 'unknown', 0, 'Rock')",
-                "INSERT INTO song_genres VALUES ($source, 'extra', 0, 'Rock')",
-                "INSERT INTO song_genres VALUES ($source, 'extra', 1, 'Indie')",
-                "INSERT INTO song_genres VALUES ($source, 'extra', 2, '   ')",
-                "INSERT INTO album_labels VALUES ($source, 'new', 0, 'Rock')",
-                "INSERT INTO album_labels VALUES ($source, 'new', 1, 'rock')",
-                "INSERT INTO album_labels VALUES ($source, 'old', 0, 'rock')",
-                "INSERT INTO album_labels VALUES ($source, 'unknown', 0, 'Rock')",
-                "INSERT INTO album_labels VALUES ($source, 'new', 2, 'Indie')",
-                "INSERT INTO album_labels VALUES ($source, 'old', 1, '   ')",
+                "INSERT INTO library_song_genres VALUES ($source, 'new', 0, 'Rock')",
+                "INSERT INTO library_song_genres VALUES ($source, 'old', 0, 'rock')",
+                "INSERT INTO library_song_genres VALUES ($source, 'unknown', 0, 'Rock')",
+                "INSERT INTO library_song_genres VALUES ($source, 'extra', 0, 'Rock')",
+                "INSERT INTO library_song_genres VALUES ($source, 'extra', 1, 'Indie')",
+                "INSERT INTO library_song_genres VALUES ($source, 'extra', 2, '   ')",
+                "INSERT INTO library_album_labels VALUES ($source, 'new', 0, 'Rock')",
+                "INSERT INTO library_album_labels VALUES ($source, 'new', 1, 'rock')",
+                "INSERT INTO library_album_labels VALUES ($source, 'old', 0, 'rock')",
+                "INSERT INTO library_album_labels VALUES ($source, 'unknown', 0, 'Rock')",
+                "INSERT INTO library_album_labels VALUES ($source, 'new', 2, 'Indie')",
+                "INSERT INTO library_album_labels VALUES ($source, 'old', 1, '   ')",
             ).forEach { sql -> connection.usePrepared(sql) { it.step() } }
         }
         return source

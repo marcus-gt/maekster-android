@@ -1157,6 +1157,45 @@ val MIGRATION_66_67 =
         }
     }
 
+val MIGRATION_67_68 =
+    object : Migration(67, 68) {
+        override suspend fun migrate(connection: SQLiteConnection) {
+            for (table in listOf(
+                "albums",
+                "songs",
+                "discs",
+                "album_artists",
+                "song_artists",
+                "song_genres",
+                "album_labels",
+                "album_release_types",
+            )) {
+                connection.execSQL("ALTER TABLE `$table` RENAME TO `library_$table`")
+            }
+
+            // ALTER TABLE retains rowids and foreign keys, but leaves the FTS content option unchanged.
+            for ((table, columns) in listOf(
+                "album" to listOf("name", "albumArtist", "sortName", "albumArtistSort"),
+                "song" to listOf("title", "artist", "sortName", "artistSort"),
+            )) {
+                val search = "${table}_search"
+                for (event in listOf("BEFORE_UPDATE", "BEFORE_DELETE", "AFTER_UPDATE", "AFTER_INSERT")) {
+                    connection.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_${search}_$event")
+                }
+                connection.execSQL("DROP TABLE $search")
+                createSearchIndex(connection, search, "library_${table}s", columns)
+            }
+            connection.execSQL("CREATE VIEW `albums` AS ${VISIBLE_ALBUMS_SQL}")
+            connection.execSQL("CREATE VIEW `songs` AS ${VISIBLE_SONGS_SQL}")
+            connection.execSQL("CREATE VIEW `discs` AS ${VISIBLE_DISCS_SQL}")
+            connection.execSQL("CREATE VIEW `album_artists` AS ${VISIBLE_ALBUM_ARTISTS_SQL}")
+            connection.execSQL("CREATE VIEW `song_artists` AS ${VISIBLE_SONG_ARTISTS_SQL}")
+            connection.execSQL("CREATE VIEW `song_genres` AS ${VISIBLE_SONG_GENRES_SQL}")
+            connection.execSQL("CREATE VIEW `album_labels` AS ${VISIBLE_ALBUM_LABELS_SQL}")
+            connection.execSQL("CREATE VIEW `album_release_types` AS ${VISIBLE_ALBUM_RELEASE_TYPES_SQL}")
+        }
+    }
+
 val MIGRATIONS: Array<Migration> =
     arrayOf(
         MIGRATION_1_2,
@@ -1225,4 +1264,5 @@ val MIGRATIONS: Array<Migration> =
         MIGRATION_64_65,
         MIGRATION_65_66,
         MIGRATION_66_67,
+        MIGRATION_67_68,
     )

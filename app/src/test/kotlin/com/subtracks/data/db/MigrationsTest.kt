@@ -855,9 +855,9 @@ class MigrationsTest {
             val entity = entities.getJSONObject(index)
             val name = entity.getString("tableName")
             connection.execSQL(entity.getString("createSql").replace("\${TABLE_NAME}", name))
-            val indices = entity.optJSONArray("indices") ?: continue
-            for (i in 0 until indices.length()) {
-                connection.execSQL(indices.getJSONObject(i).getString("createSql").replace("\${TABLE_NAME}", name))
+            val indices = entity.optJSONArray("indices")
+            for (i in 0 until (indices?.length() ?: 0)) {
+                connection.execSQL(checkNotNull(indices).getJSONObject(i).getString("createSql").replace("\${TABLE_NAME}", name))
             }
             val triggers = entity.optJSONArray("contentSyncTriggers") ?: continue
             for (i in 0 until triggers.length()) {
@@ -865,6 +865,36 @@ class MigrationsTest {
             }
         }
     }
+
+    @Test
+    fun visibilityMigrationKeepsDownloadsAndRebuildsSearch() =
+        runTest {
+            driver.open(":memory:").use { connection ->
+                applySchema(connection, 67)
+                connection.execSQL("PRAGMA foreign_keys = ON")
+                connection.execSQL("INSERT INTO sources (id, name, address, isActive, createdAt) VALUES (1, 's', 'http://s', 1, 0)")
+                connection.execSQL("INSERT INTO music_folders VALUES (1, 'b', 'B', 0, 0)")
+                connection.execSQL(
+                    "INSERT INTO albums (sourceId, id, name, created, songCount, libraryId) VALUES (1, 'a', 'Album', 0, 1, 'b')",
+                )
+                connection.execSQL("INSERT INTO songs (sourceId, id, title, albumId, libraryId) VALUES (1, 's', 'Track', 'a', 'b')")
+                connection.execSQL("INSERT INTO song_downloads (sourceId, songId, status) VALUES (1, 's', 'Completed')")
+                val rowId = long(connection, "SELECT rowid FROM songs")
+
+                MIGRATION_67_68.migrate(connection)
+
+                assertEquals(0L, long(connection, "SELECT COUNT(*) FROM songs"))
+                assertEquals(1L, long(connection, "SELECT COUNT(*) FROM song_downloads"))
+                connection.execSQL("UPDATE music_folders SET enabled = 1")
+                assertEquals(rowId, long(connection, "SELECT rowid FROM songs"))
+                assertEquals(rowId, long(connection, "SELECT rowid FROM song_search WHERE song_search MATCH 'Track'"))
+                connection.execSQL("UPDATE library_songs SET title = 'Updated'")
+                assertEquals(rowId, long(connection, "SELECT rowid FROM song_search WHERE song_search MATCH 'Updated'"))
+                connection.execSQL("DELETE FROM library_songs")
+                assertEquals(0L, long(connection, "SELECT COUNT(*) FROM song_search WHERE song_search MATCH 'Updated'"))
+                assertEquals(0L, long(connection, "SELECT COUNT(*) FROM song_downloads"))
+            }
+        }
 
     private fun readSchema(version: Int): JSONObject = JSONObject(File(schemaDirectory, "$version.json").readText())
 

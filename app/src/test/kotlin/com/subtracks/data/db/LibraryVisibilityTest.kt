@@ -1,0 +1,141 @@
+package com.subtracks.data.db
+
+import androidx.paging.PagingSource
+import androidx.room3.Transactor
+import androidx.room3.useWriterConnection
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtracks.data.model.DownloadStatus
+import com.subtracks.data.model.SongDownload
+import com.subtracks.data.model.Source
+import com.subtracks.data.prefs.AlbumSort
+import com.subtracks.data.prefs.LibraryListTab
+import com.subtracks.data.prefs.ListQuery
+import com.subtracks.data.prefs.SortNameMode
+import com.subtracks.data.repo.MusicFolderRepository
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class LibraryVisibilityTest {
+    @Test
+    fun togglingOfflineFiltersReadsAndInvalidatesFlowAndPaging() =
+        runBlocking {
+            val db = createFileTestDatabase("visibility.db")
+            try {
+                val id = db.sourcesDao().insertSource(Source(name = "test", address = "http://localhost", isActive = true, createdAt = 0))
+                db.useWriterConnection { writer ->
+                    writer.execute("INSERT INTO music_folders (sourceId, id, name, position) VALUES ($id, 'a', 'A', 0), ($id, 'b', 'B', 1)")
+                    for ((folder, name) in listOf("a" to "Alpha", "b" to "Beta")) {
+                        writer.execute(
+                            "INSERT INTO library_albums " +
+                                "(sourceId, id, artistId, name, sortName, created, songCount, starred, played, libraryId) " +
+                                "VALUES ($id, '$folder', 'shared', '$name Album', '$name Album', 1, 1, 1, 1, '$folder')",
+                        )
+                        writer.execute(
+                            "INSERT INTO library_songs (sourceId, id, albumId, title, libraryId, starred) " +
+                                "VALUES ($id, '$folder', '$folder', '$name Track', '$folder', 1)",
+                        )
+                        writer.execute("INSERT INTO library_song_genres VALUES ($id, '$folder', 0, '$name')")
+                        writer.execute("INSERT INTO library_discs VALUES ($id, '$folder', 1, '$name')")
+                        writer.execute("INSERT INTO library_album_labels VALUES ($id, '$folder', 0, '$name')")
+                        writer.execute("INSERT INTO library_album_release_types VALUES ($id, '$folder', 0, 'album')")
+                        writer.execute("INSERT INTO library_album_artists VALUES ($id, '$folder', 0, 'shared', 'Shared')")
+                        writer.execute("INSERT INTO library_song_artists VALUES ($id, '$folder', 0, 'shared', 'Shared')")
+                    }
+                }
+                val dao = db.libraryDao()
+                val repository = MusicFolderRepository(db.musicFolderDao())
+                val download = SongDownload(id, "b", DownloadStatus.Completed)
+                db.downloadDao().upsert(download)
+                val query = albumsPageQuery(id, 0, "", AlbumSort.Name, descending = false, downloaded = false)
+                val page = dao.albumsPaging(query)
+                val params = PagingSource.LoadParams.Refresh<Int>(null, 20, false)
+                val invalidated = Channel<Unit>(Channel.UNLIMITED)
+                page.registerInvalidatedCallback { invalidated.trySend(Unit) }
+                val initial = page.load(params) as PagingSource.LoadResult.Page
+                assertEquals(listOf("a", "b"), initial.data.map { it.id })
+                val discography = Channel<List<String>>(Channel.UNLIMITED)
+                val observer = launch { dao.albumsForArtist(id, "shared").collect { discography.send(it.map { album -> album.id }) } }
+                try {
+                    withTimeout(10_000) {
+                        assertEquals(setOf("a", "b"), discography.receive().toSet())
+                        assertTrue(repository.setEnabled(id, "b", false))
+                        assertEquals(listOf("a"), discography.receive())
+                        invalidated.receive()
+                        assertEquals(listOf("a"), (dao.albumsPaging(query).load(params) as PagingSource.LoadResult.Page).data.map { it.id })
+                        assertEquals(listOf("a"), dao.favoriteAlbums(id, 10).first().map { it.id })
+                        assertEquals(listOf("a"), dao.recentlyPlayedAlbums(id, 10).first().map { it.id })
+                        assertEquals(listOf("a"), dao.recentlyAddedAlbums(id, 10).first().map { it.id })
+                        assertEquals(listOf("a"), dao.searchAlbums(id, "Album", 10).first().map { it.id })
+                        assertEquals(1, dao.searchSongs(id, "Track", 10).first().size)
+                        assertEquals(listOf("Alpha"), dao.genreTags(id).first())
+                        assertTrue(dao.discs(id, "b").first().isEmpty())
+                        val buckets = letterBucketsQuery(id, LibraryListTab.Albums, ListQuery("Name"), "", SortNameMode.SortName)
+                        assertEquals(listOf("A"), dao.letterBuckets(buckets).first().map { it.letter })
+                        assertEquals(download, db.downloadDao().find(id, "b"))
+                        assertTrue(repository.setEnabled(id, "b", true))
+                        assertEquals(setOf("a", "b"), discography.receive().toSet())
+                        assertEquals(listOf("A", "B"), dao.letterBuckets(buckets).first().map { it.letter })
+                        assertEquals(2, dao.searchSongs(id, "Track", 10).first().size)
+                    }
+                } finally {
+                    observer.cancel()
+                }
+            } finally {
+                db.close()
+            }
+        }
+
+    private suspend fun Transactor.execute(sql: String) {
+        usePrepared(sql) { it.step() }
+    }
+
+    @Test
+    fun daoReadsUseVisibilityViewsUnlessTheyMaintainTheMirror() {
+        val root = listOf(File("src/main/kotlin"), File("app/src/main/kotlin")).first(File::isDirectory)
+        val allowed =
+            mapOf(
+                "LibraryDao.kt" to
+                    setOf(
+                        "SELECT SUM(s.playCount) FROM library_songs s",
+                        "SELECT MAX(s.played) FROM library_songs s",
+                        "FROM library_albums a JOIN library_album_artists credit",
+                        "FROM library_songs s JOIN library_song_artists credit",
+                        "SELECT id FROM library_albums WHERE sourceId = :sourceId AND id > :afterId",
+                        "SELECT id FROM library_songs WHERE sourceId = :sourceId AND id > :afterId",
+                        "SELECT albumId, disc FROM library_discs WHERE sourceId = :sourceId",
+                    ),
+                "DownloadDao.kt" to
+                    setOf(
+                        "LEFT JOIN library_songs s ON s.sourceId = d.sourceId AND s.id = d.songId",
+                        "LEFT JOIN library_albums al ON al.sourceId = s.sourceId AND al.id = s.albumId",
+                    ),
+            )
+        val baseRead =
+            Regex(
+                """(?i)(?<!DELETE )\b(?:FROM|JOIN)\s+`?library_(?:albums|songs|discs|album_artists|song_artists|song_genres|album_labels|album_release_types)\b""",
+            )
+        val leaks =
+            root
+                .walkTopDown()
+                .filter { it.extension == "kt" && it.name != "LibraryVisibility.kt" && it.name != "Migrations.kt" }
+                .flatMap { file ->
+                    file.readLines().mapIndexedNotNull { index, line ->
+                        if (baseRead.containsMatchIn(line) && allowed[file.name].orEmpty().none(line::contains)) {
+                            "${file.name}:${index + 1}: ${line.trim()}"
+                        } else {
+                            null
+                        }
+                    }
+                }.toList()
+        assertTrue(leaks.joinToString("\n"), leaks.isEmpty())
+    }
+}

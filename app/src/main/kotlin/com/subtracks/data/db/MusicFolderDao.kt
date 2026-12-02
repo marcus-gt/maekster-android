@@ -36,6 +36,7 @@ abstract class MusicFolderDao {
         for (id in existing.keys - incoming.keys) delete(sourceId, id)
     }
 
+    @Transaction
     @Query(
         """
         UPDATE music_folders SET enabled = :enabled

@@ -104,8 +104,8 @@ class SyncServiceTest {
                     folderSongs = mapOf(main.id to listOf(movedSong), archive.id to listOf(archiveSong)),
                 )
             SyncService(db, source).sync()
-            assertEquals(listOf("al1:main", "al2:archive"), libraryAssignments("albums", "id"))
-            assertEquals(listOf("s1:main", "s2:archive"), libraryAssignments("songs", "id"))
+            assertEquals(listOf("al1:main", "al2:archive"), libraryAssignments("library_albums", "id"))
+            assertEquals(listOf("s1:main", "s2:archive"), libraryAssignments("library_songs", "id"))
             assertEquals(listOf("a1:archive", "a1:main", "a2:archive"), libraryAssignments("artist_libraries", "artistId"))
 
             assertEquals(1, db.musicFolderDao().setEnabled(1, archive.id, false))
@@ -113,16 +113,16 @@ class SyncServiceTest {
             source.folderAlbums = mapOf(archive.id to listOf(movedAlbum, archiveAlbum))
             source.folderSongs = mapOf(archive.id to listOf(movedSong, archiveSong))
             assertEquals(0, SyncService(db, source).sync().pruned)
-            assertEquals(listOf("al1:archive", "al2:archive"), libraryAssignments("albums", "id"))
-            assertEquals(listOf("s1:archive", "s2:archive"), libraryAssignments("songs", "id"))
+            assertEquals(listOf("al1:archive", "al2:archive"), libraryAssignments("library_albums", "id"))
+            assertEquals(listOf("s1:archive", "s2:archive"), libraryAssignments("library_songs", "id"))
             assertEquals(listOf("a1:archive", "a2:archive"), libraryAssignments("artist_libraries", "artistId"))
 
             source.folders = listOf(archive)
             source.albums = listOf(movedAlbum, archiveAlbum)
             source.songs = listOf(movedSong, archiveSong)
             SyncService(db, source).sync()
-            assertEquals(listOf("al1:null", "al2:null"), libraryAssignments("albums", "id"))
-            assertEquals(listOf("s1:null", "s2:null"), libraryAssignments("songs", "id"))
+            assertEquals(listOf("al1:null", "al2:null"), libraryAssignments("library_albums", "id"))
+            assertEquals(listOf("s1:null", "s2:null"), libraryAssignments("library_songs", "id"))
             assertEquals(emptyList<String>(), libraryAssignments("artist_libraries", "artistId"))
         }
 
@@ -2023,14 +2023,14 @@ class SyncServiceTest {
                 SyncService(loggingDb, source).sync()
                 val firstSyncExecutions = synchronized(executions) { executions.toList() }
                 assertTrue(firstSyncExecutions.any { it.sql.contains("credited_albums") })
-                assertTrue(firstSyncExecutions.any { it.sql.contains("UPDATE albums SET playCount") })
+                assertTrue(firstSyncExecutions.any { it.sql.contains("UPDATE library_albums SET playCount") })
 
                 synchronized(executions) { executions.clear() }
                 SyncService(loggingDb, source).sync()
 
                 val secondSyncExecutions = synchronized(executions) { executions.toList() }
                 assertTrue(secondSyncExecutions.none { it.sql.contains("credited_albums") })
-                assertTrue(secondSyncExecutions.none { it.sql.contains("UPDATE albums SET playCount") })
+                assertTrue(secondSyncExecutions.none { it.sql.contains("UPDATE library_albums SET playCount") })
             } finally {
                 loggingDb.close()
             }

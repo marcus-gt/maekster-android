@@ -160,8 +160,8 @@ class SyncService(
             connection.immediateTransaction {
                 val before = connection.totalChanges()
                 val resolved = connection.resolveSongSortNames(batch)
-                connection.upsertChanged("songs", primaryKey, resolved) { it.columns() }
-                connection.usePrepared("DELETE FROM song_genres WHERE sourceId = ? AND songId = ? AND position >= ?") { statement ->
+                connection.upsertChanged("library_songs", primaryKey, resolved) { it.columns() }
+                connection.usePrepared("DELETE FROM library_song_genres WHERE sourceId = ? AND songId = ? AND position >= ?") { statement ->
                     batch.forEach { song ->
                         statement.bind(1, song.sourceId)
                         statement.bind(2, song.id)
@@ -171,8 +171,10 @@ class SyncService(
                         statement.clearBindings()
                     }
                 }
-                connection.upsertChanged("song_genres", songGenreKey, genres) { it.columns() }
-                connection.usePrepared("DELETE FROM song_artists WHERE sourceId = ? AND songId = ? AND position >= ?") { statement ->
+                connection.upsertChanged("library_song_genres", songGenreKey, genres) { it.columns() }
+                connection.usePrepared(
+                    "DELETE FROM library_song_artists WHERE sourceId = ? AND songId = ? AND position >= ?",
+                ) { statement ->
                     batch.forEach { song ->
                         statement.bind(1, song.sourceId)
                         statement.bind(2, song.id)
@@ -182,7 +184,7 @@ class SyncService(
                         statement.clearBindings()
                     }
                 }
-                connection.upsertChanged("song_artists", songArtistKey, artists) { it.columns() }
+                connection.upsertChanged("library_song_artists", songArtistKey, artists) { it.columns() }
                 (connection.totalChanges() != before).also { changed ->
                     if (changed) connection.markCreditsStale(batch.first().sourceId)
                 }
@@ -339,9 +341,11 @@ class SyncService(
             connection.immediateTransaction {
                 val before = connection.totalChanges()
                 val resolved = connection.resolveAlbumSortNames(albums)
-                connection.upsertChanged("albums", primaryKey, resolved) { it.columns() }
-                connection.upsertChanged("discs", discKey, discs) { it.columns() }
-                connection.usePrepared("DELETE FROM album_artists WHERE sourceId = ? AND albumId = ? AND position >= ?") { statement ->
+                connection.upsertChanged("library_albums", primaryKey, resolved) { it.columns() }
+                connection.upsertChanged("library_discs", discKey, discs) { it.columns() }
+                connection.usePrepared(
+                    "DELETE FROM library_album_artists WHERE sourceId = ? AND albumId = ? AND position >= ?",
+                ) { statement ->
                     albums.forEach { album ->
                         statement.bind(1, album.sourceId)
                         statement.bind(2, album.id)
@@ -351,11 +355,11 @@ class SyncService(
                         statement.clearBindings()
                     }
                 }
-                connection.upsertChanged("album_artists", albumArtistKey, artists) { it.columns() }
+                connection.upsertChanged("library_album_artists", albumArtistKey, artists) { it.columns() }
                 // Labels and release types change no credits, so they do not count towards marking them stale.
                 val creditsChanged = connection.totalChanges() != before
-                connection.replacePositional("album_labels", albums, labels, { it.labels.size }) { it.columns() }
-                connection.replacePositional("album_release_types", albums, releaseTypes, { it.releaseTypes.size }) {
+                connection.replacePositional("library_album_labels", albums, labels, { it.labels.size }) { it.columns() }
+                connection.replacePositional("library_album_release_types", albums, releaseTypes, { it.releaseTypes.size }) {
                     it.columns()
                 }
                 if (creditsChanged) connection.markCreditsStale(albums.first().sourceId)
@@ -389,7 +393,7 @@ class SyncService(
         stale.chunked(DELETE_CHUNK).forEach { chunk ->
             db.useWriterConnection { connection ->
                 connection.immediateTransaction {
-                    connection.usePrepared("DELETE FROM discs WHERE sourceId = ? AND albumId = ? AND disc = ?") { statement ->
+                    connection.usePrepared("DELETE FROM library_discs WHERE sourceId = ? AND albumId = ? AND disc = ?") { statement ->
                         chunk.forEach { key ->
                             statement.bind(1, source.id)
                             statement.bind(2, key.albumId)

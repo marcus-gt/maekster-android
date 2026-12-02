@@ -54,7 +54,7 @@ class QueueBuilderMoodBuilderTest {
             db.libraryDao().upsertSongs(songs.map { (id, _, _) -> Song(1, id, "al-$id", null, id, "Album $id", null, 200, 1, 1, null) })
             db.useWriterConnection { connection ->
                 songs.forEach { (id, genre, _) ->
-                    connection.usePrepared("INSERT INTO song_genres (sourceId, songId, position, genre) VALUES (1, ?, 0, ?)") {
+                    connection.usePrepared("INSERT INTO library_song_genres (sourceId, songId, position, genre) VALUES (1, ?, 0, ?)") {
                         it.bindText(1, id)
                         it.bindText(2, genre)
                         it.step()

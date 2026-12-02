@@ -1899,7 +1899,7 @@ class QueueRepositoryTest {
     ) {
         db.useWriterConnection { connection ->
             connection.usePrepared(
-                "INSERT INTO song_genres (sourceId, songId, position, genre) VALUES (1, '$songId', 0, '$genre')",
+                "INSERT INTO library_song_genres (sourceId, songId, position, genre) VALUES (1, '$songId', 0, '$genre')",
             ) { it.step() }
         }
     }

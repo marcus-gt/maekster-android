@@ -803,14 +803,14 @@ class LibraryDaoTest {
 
             db.useWriterConnection { connection ->
                 connection.usePrepared(
-                    "INSERT INTO album_artists (sourceId, albumId, position, artistId, name) " +
+                    "INSERT INTO library_album_artists (sourceId, albumId, position, artistId, name) " +
                         "VALUES (?, 'album-ref', 0, 'ar-album-ref', 'Album Ref')",
                 ) { statement ->
                     statement.bindLong(1, sourceId)
                     statement.step()
                 }
                 connection.usePrepared(
-                    "INSERT INTO song_artists (sourceId, songId, position, artistId, name) " +
+                    "INSERT INTO library_song_artists (sourceId, songId, position, artistId, name) " +
                         "VALUES (?, 's-track-ref', 0, 'ar-track-ref', 'Track Ref')",
                 ) { statement ->
                     statement.bindLong(1, sourceId)
@@ -870,14 +870,14 @@ class LibraryDaoTest {
             )
             db.useWriterConnection { connection ->
                 connection.usePrepared(
-                    "INSERT INTO album_artists (sourceId, albumId, position, artistId, name) " +
+                    "INSERT INTO library_album_artists (sourceId, albumId, position, artistId, name) " +
                         "VALUES (?, 'al-2', 0, 'ar-featured', 'Featured')",
                 ) { statement ->
                     statement.bindLong(1, sourceId)
                     statement.step()
                 }
                 connection.usePrepared(
-                    "INSERT INTO song_artists (sourceId, songId, position, artistId, name) " +
+                    "INSERT INTO library_song_artists (sourceId, songId, position, artistId, name) " +
                         "VALUES (?, 's-2', 0, 'ar-guest', 'Guest')",
                 ) { statement ->
                     statement.bindLong(1, sourceId)
@@ -1126,7 +1126,7 @@ class LibraryDaoTest {
             )
             db.useWriterConnection { connection ->
                 connection.usePrepared(
-                    "INSERT INTO song_artists (sourceId, songId, position, artistId, name) " +
+                    "INSERT INTO library_song_artists (sourceId, songId, position, artistId, name) " +
                         "VALUES (?, 's1', 0, 'ar-guest', 'Guest')",
                 ) { statement ->
                     statement.bindLong(1, sourceId)
@@ -1576,7 +1576,7 @@ class LibraryDaoTest {
     fun downloadedArtistAlbumsFindCreditsThroughArtistIndexes() =
         runTest {
             val plan = plan(ALBUMS_FOR_ARTIST_DOWNLOADED)
-            assertTrue(plan, plan.contains("SEARCH albums USING INDEX sqlite_autoindex_albums_1"))
+            assertTrue(plan, plan.contains("SEARCH albums USING INDEX sqlite_autoindex_library_albums_1"))
             assertTrue(plan, plan.contains("USING INDEX index_album_artists_sourceId_artistId (sourceId=? AND artistId=?)"))
             assertTrue(plan, plan.contains("USING INDEX index_songs_sourceId_artistId (sourceId=? AND artistId=?)"))
             assertTrue(plan, plan.contains("USING INDEX index_song_artists_sourceId_artistId (sourceId=? AND artistId=?)"))

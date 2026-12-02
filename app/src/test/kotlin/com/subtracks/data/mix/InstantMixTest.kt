@@ -58,7 +58,7 @@ class InstantMixTest {
             db.useWriterConnection { connection ->
                 listOf("seed", "same-genre").forEach { id ->
                     connection.usePrepared(
-                        "INSERT INTO song_genres (sourceId, songId, position, genre) VALUES ($sourceId, '$id', 0, 'Dub')",
+                        "INSERT INTO library_song_genres (sourceId, songId, position, genre) VALUES ($sourceId, '$id', 0, 'Dub')",
                     ) {
                         it.step()
                     }
