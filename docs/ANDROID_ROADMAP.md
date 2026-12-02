@@ -992,6 +992,29 @@ Out of this round (unchanged priority): #24 advanced shortcuts, #21 tablet and f
 branch is open), #11, #13, #16, #25, #26, #27. The owner runs the release gates #29 and #30 on the phone in
 parallel; agents record results in `docs/RELEASE_READINESS.md` only when the owner reports them.
 
+## Post-M4 — Library selection: server libraries on and off
+
+[Issue #74](https://github.com/marcus-gt/maekster-android/issues/74) is the parent; it holds the owner's request and
+the open decisions Q1 to Q6. With a library turned off, none of its albums, songs or artists appear anywhere,
+including albums by artists who also have albums in an enabled library. Android-only; servers with one library are
+unchanged. The [starter handoff](handoffs/LIB-library-selection-starter.md) holds the design, key files, workflow and
+recovery rules. **This table is the progress tracker.** Status values are the same as UX polish 3.
+
+Branch `feature/library-selection`, cut from a fresh `origin/main` (not a UX wave branch). One slice per session,
+in table order; each issue states its gate, acceptance criteria and handoff name.
+
+| Slice | GitHub issue | Gate | Status |
+|---|---|---|---|
+| LIB-01 | [Verify server library behaviour and the visibility mechanism](https://github.com/marcus-gt/maekster-android/issues/75) | None (spike; records D21) | Complete |
+| LIB-02 | [Mirror the server's libraries with an enabled flag](https://github.com/marcus-gt/maekster-android/issues/76) | LIB-01 | Not started |
+| LIB-03 | [Tag albums and songs with their library during sync](https://github.com/marcus-gt/maekster-android/issues/77) | LIB-02 | Not started |
+| LIB-04 | [Hide albums and songs from disabled libraries](https://github.com/marcus-gt/maekster-android/issues/78) | LIB-03 | Not started |
+| LIB-05 | [Artists and aggregates follow the enabled libraries](https://github.com/marcus-gt/maekster-android/issues/83) | LIB-04 | Not started |
+| LIB-06 | [Settings: turn libraries on and off](https://github.com/marcus-gt/maekster-android/issues/85) | LIB-05 | Not started |
+| LIB-07 | [Playback, queue and playlists respect library selection](https://github.com/marcus-gt/maekster-android/issues/86) | LIB-05 (Q3 and Q4 answered in D21) | Not started |
+| LIB-08 | [Server-backed features stay within enabled libraries](https://github.com/marcus-gt/maekster-android/issues/87) | LIB-05 | Not started |
+| LIB-09 | [Audit, docs and device check](https://github.com/marcus-gt/maekster-android/issues/88) | LIB-06 to LIB-08 | Not started |
+
 ---
 
 ## Product decisions
@@ -1019,6 +1042,7 @@ All decided on 10 November 2026.
 | D17 | Internet radio | **Dropped (16 Nov 2026).** Not needed; M3.9 is skipped |
 | D19 | Home-screen widget toolkit ([UX-32](https://github.com/marcus-gt/maekster-android/issues/22)) | **Agreed (24 Nov 2026).** Plain `AppWidgetProvider` + `RemoteViews`, no Glance: no new dependency or background worker, updates only on player changes. Revisit Glance if widgets grow (lists, several layouts). Revisited 26 Nov 2026 for the widget family (#62): still `RemoteViews`, with `RemoteCollectionItems` for lists |
 | D20 | Android versions for the new widgets ([#62](https://github.com/marcus-gt/maekster-android/issues/62)) | **Agreed (26 Nov 2026).** Android 12+ (API 31) only for the widgets added in wave W; no `core-remoteviews` backport. The UX-32 Now Playing widget keeps working on older versions |
+| D21 | Library selection ([#74](https://github.com/marcus-gt/maekster-android/issues/74)) | **Product rules agreed (2 Dec 2026, owner):** (Q1) disabled libraries are hidden, never removed: they stay mirrored and downloaded; (Q2) new libraries start enabled; (Q3) on disable, the current song finishes and the library's songs leave the upcoming queue; (Q4) playlists show and play only visible entries, with a "n songs hidden" note, and edits use real server positions; (Q5) in-app stats (Home shelves, Wrapped) skip hidden plays, scrobbling unaffected; (Q6) Storage counts hidden downloads on a separate line. **Visibility chosen in LIB-01:** same-name Room views over renamed base tables, with explicit base `rowid` for FTS5 and view dependencies for raw observables. The prototype verified read compatibility, write rejection, and toggle invalidation. **Tagging chosen in LIB-01:** one nullable `libraryId` per album and song, assigned by syncing one folder at a time. In the two-folder fixture, Navidrome 0.65.0 and gonic 0.23.0 returned disjoint album IDs and each song matched an album in its folder. Repeated IDs returned a union on Navidrome and used only the first ID on gonic. Toggling is local and works offline. Android only. [Evidence and scope](handoffs/LIB-01-spike.md) |
 | D18 | Name of the artist-seeded mix ([UX-23](https://github.com/marcus-gt/maekster-android/issues/53)) | **Agreed (19 Nov 2026).** "Artist radio": the artist … menu item and the Discover shelf (formerly "Stations for you") say Artist radio, the Discover tiles have no caption, and the queue and Now Playing say "<Artist> radio". Song and album mixes stay "Instant Mix" |
 
 ## Smallest sensible first implementation slice
