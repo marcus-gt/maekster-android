@@ -33,6 +33,7 @@ class QueueSourceTypeTest {
                 QueueKind.Starred to "Favorites",
                 QueueKind.Library to "Songs",
                 QueueKind.Order to "Songs",
+                QueueKind.Finishing to "Songs",
             )
         assertEquals(QueueKind.entries.toSet(), expected.keys)
         for ((kind, title) in expected) {

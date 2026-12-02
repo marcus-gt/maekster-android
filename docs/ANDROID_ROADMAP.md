@@ -1011,7 +1011,7 @@ in table order; each issue states its gate, acceptance criteria and handoff name
 | LIB-04 | [Hide albums and songs from disabled libraries](https://github.com/marcus-gt/maekster-android/issues/78) | LIB-03 | Complete |
 | LIB-05 | [Artists and aggregates follow the enabled libraries](https://github.com/marcus-gt/maekster-android/issues/83) | LIB-04 | Complete |
 | LIB-06 | [Settings: turn libraries on and off](https://github.com/marcus-gt/maekster-android/issues/85) | LIB-05 | Complete |
-| LIB-07 | [Playback, queue and playlists respect library selection](https://github.com/marcus-gt/maekster-android/issues/86) | LIB-05 (Q3 and Q4 answered in D21) | Not started |
+| LIB-07 | [Playback, queue and playlists respect library selection](https://github.com/marcus-gt/maekster-android/issues/86) | LIB-05 (Q3 and Q4 answered in D21) | Complete |
 | LIB-08 | [Server-backed features stay within enabled libraries](https://github.com/marcus-gt/maekster-android/issues/87) | LIB-05 | Not started |
 | LIB-09 | [Audit, docs and device check](https://github.com/marcus-gt/maekster-android/issues/88) | LIB-06 to LIB-08 | Not started |
 

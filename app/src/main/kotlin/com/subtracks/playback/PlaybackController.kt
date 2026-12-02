@@ -351,11 +351,17 @@ class PlaybackController(
         songId: String,
     ) = playContext(queueRepository.songEntry(sourceId, songId), 0)
 
+    /** Plays the playlist from the entry at server [playlistPosition]; entries the queue skips (hidden songs) don't count. */
     fun playPlaylist(
         sourceId: Long,
         playlistId: String,
-        startPosition: Long,
-    ) = playContext(queueRepository.playlistEntry(sourceId, playlistId), startPosition)
+        playlistPosition: Long,
+    ) {
+        scope.launch {
+            val ordinal = queueRepository.playlistOrdinal(sourceId, playlistId, playlistPosition)
+            playContext(queueRepository.playlistEntry(sourceId, playlistId), ordinal)
+        }
+    }
 
     fun playGenre(
         sourceId: Long,
@@ -1477,6 +1483,8 @@ class PlaybackController(
             shuffleEnabled = modes.shuffle
             repeatMode = modes.repeat.toRepeatMode()
             player?.setRepeatOne(repeatMode == RepeatMode.One)
+            // A song left to finish after its library was hidden is not resumed.
+            queueRepository.dropFinishing()
             var snapshot = queueRepository.snapshot()
             if (shuffleEnabled && !snapshot.shuffled && snapshot.contextSize > 0L) {
                 val start = snapshot.anchorContextPlay(queueRepository.cursor()).coerceIn(0, snapshot.contextSize - 1)
@@ -1673,6 +1681,136 @@ class PlaybackController(
         }
     }
 
+    /**
+     * Applies a library being hidden or shown to the loaded queue (D21 Q3). The playing song carries on: when its
+     * library was hidden it stays as a Finishing entry until playback leaves it. Hidden songs leave the rest of the
+     * queue and the player window, which is rebuilt around the playing item without interrupting it. A shuffled
+     * queue is re-pinned on the playing song, so its upcoming order is redrawn over the visible songs.
+     */
+    suspend fun applyLibraryVisibility() =
+        startLock.withLock {
+            queueRepository.invalidateLibraryCache()
+            val player = player ?: return@withLock
+            val previous = snapshot ?: return@withLock
+            val sourceId = queueSourceId ?: return@withLock
+            if (previous.size == 0L || player.itemCount == 0) return@withLock
+            val current = currentPosition() ?: return@withLock
+            val currentId = player.currentItem?.id ?: return@withLock
+            val wasUpNext = previous.isUpNext(current)
+            val ids = player.itemIds()
+            val anchorId =
+                if (wasUpNext) {
+                    ids.getOrNull(
+                        windowIndexOf(previous.anchorPlay).takeIf { inWindow(previous.anchorPlay) } ?: -1,
+                    )
+                } else {
+                    null
+                }
+            val following =
+                (player.currentIndex + 1 until ids.size).mapNotNull { index ->
+                    ids[index].takeUnless { previous.isUpNext(windowPositionAt(index)) }
+                }
+            val play = previous.anchorContextPlay(current)
+            windowJob?.cancel()
+            val dropped = queueRepository.dropFinishing()
+            var updated = queueRepository.snapshot()
+            val hidden = queueRepository.isHidden(sourceId, currentId)
+            if (!dropped && !hidden && updated.entries.map { it.length } == previous.entries.map { it.length } &&
+                updated.upNext.map { it.length } == previous.upNext.map { it.length }
+            ) {
+                this.snapshot = readSnapshot()
+                return@withLock
+            }
+            val anchorFlat =
+                if (wasUpNext) {
+                    if (hidden) queueRepository.insertFinishingUpNext(updated, currentId)
+                    anchorId
+                        ?.takeUnless { queueRepository.isHidden(sourceId, it) }
+                        ?.let { queueRepository.contextIndexOf(updated, it) }
+                        ?: previous.upNextAnchor.coerceIn(-1L, updated.contextSize - 1)
+                } else if (hidden) {
+                    val successor = following.firstOrNull { !queueRepository.isHidden(sourceId, it) }
+                    val flat = successor?.let { queueRepository.contextIndexOf(updated, it) } ?: remappedFlat(previous, updated, play)
+                    queueRepository.insertFinishing(updated, flat, currentId)
+                    flat
+                } else {
+                    queueRepository.contextIndexOf(updated, currentId) ?: remappedFlat(previous, updated, play)
+                }
+            updated = queueRepository.snapshot()
+            if (shuffleEnabled && updated.contextSize > 0L) {
+                queueRepository.setShuffle(if (anchorFlat >= 0L) pinnedSeed(updated.contextSize, anchorFlat) else Random.nextLong())
+            }
+            queueRepository.setUpNextAnchor(anchorFlat)
+            updated = readSnapshot()
+            this.snapshot = updated
+            lastEdit = null
+            layoutVersion++
+            if (updated.size == 0L) {
+                stopLocked()
+                return@withLock
+            }
+            val position =
+                when {
+                    wasUpNext && hidden -> updated.anchorPlay + 1
+                    wasUpNext -> queueRepository.combinedIndexOf(updated, currentId)
+                    else -> updated.playContext(anchorFlat)?.let(updated::combined)
+                }?.coerceIn(0, updated.size - 1) ?: 0L
+            queueRepository.setCursor(position)
+            queueRepository.setPosition(player.currentPositionMs, currentId)
+            keptStream = keptStream?.takeIf { it.second == currentId }?.let { position to currentId }
+            lastPosition = position
+            rebuildWindow(queueRepository.window(updated, position, QUEUE_WINDOW_RADIUS), position)
+            refresh(position)
+        }
+
+    /**
+     * Where unshuffled context index [play] of [previous] lands in [updated], counted from the start of the same
+     * entry. Used only when no song id locates it; hidden songs earlier in that entry make it an approximation.
+     */
+    private fun remappedFlat(
+        previous: QueueSnapshot,
+        updated: QueueSnapshot,
+        play: Long,
+    ): Long {
+        val flat = previous.flatContext(play) ?: return updated.contextSize
+        var start = 0L
+        var index = 0
+        for (resolved in previous.entries) {
+            val finishing = resolved.entry.kind == QueueKind.Finishing
+            if (flat < start + resolved.length) {
+                val target = updated.entries.getOrNull(index) ?: return updated.contextSize
+                val offset = if (finishing) 0L else (flat - start).coerceAtMost(target.length)
+                return updated.entries.take(index).sumOf { it.length } + offset
+            }
+            start += resolved.length
+            if (!finishing) index++
+        }
+        return updated.contextSize
+    }
+
+    private fun windowPositionAt(index: Int): Long =
+        if (windowFiltered) windowPositions.getOrNull(index) ?: (windowStart + index) else windowStart + index
+
+    /** Takes the Finishing song out of the queue once playback has left it. */
+    private suspend fun consumeFinishing(finishing: Long) =
+        startLock.withLock {
+            val snapshot = snapshot ?: return@withLock
+            if (snapshot.finishingPosition() != finishing) return@withLock
+            val current = currentPosition() ?: return@withLock
+            if (current == finishing) return@withLock
+            queueRepository.removeAt(snapshot, finishing)
+            val updated = readSnapshot()
+            this.snapshot = updated
+            layoutVersion++
+            windowJob?.cancel()
+            if (updated.size == 0L) return@withLock
+            val next = (if (current > finishing) current - 1 else current).coerceIn(0, updated.size - 1)
+            queueRepository.setCursor(next)
+            lastPosition = next
+            rebuildWindow(queueRepository.window(updated, next, QUEUE_WINDOW_RADIUS), next)
+            refresh(next)
+        }
+
     private suspend fun reloadWindowLocked() {
         val player = player ?: return
         val snapshot = snapshot ?: return
@@ -1733,6 +1871,11 @@ class PlaybackController(
         lastPosition = position
         if (previous != null && previous != position && snapshot.isUpNext(previous)) {
             consumeUpNext(previous)
+            return
+        }
+        val finishing = snapshot.finishingPosition()
+        if (finishing != null && finishing != position) {
+            consumeFinishing(finishing)
             return
         }
         if (keptStream != null && keptStream?.first != position) keptStream = null

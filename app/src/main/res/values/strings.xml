@@ -121,6 +121,10 @@
         <item quantity="one">%1$d song</item>
         <item quantity="other">%1$d songs</item>
     </plurals>
+    <plurals name="playlist_songs_hidden">
+        <item quantity="one">%1$d song hidden from a turned-off library</item>
+        <item quantity="other">%1$d songs hidden from turned-off libraries</item>
+    </plurals>
 
     <string name="search_input_placeholder">Search</string>
 

@@ -59,6 +59,7 @@ class PlaylistDetailScreenTest {
         songIds: List<String> = listOf("s0", "s1", "s2"),
         onSongLongClick: (MenuTarget) -> Unit = {},
         onMoveSong: ((PlaylistSongItem, Long) -> Unit)? = null,
+        hiddenCount: Int = 0,
     ) {
         val items =
             songIds.mapIndexed { index, songId ->
@@ -89,6 +90,7 @@ class PlaylistDetailScreenTest {
                     coverArt = { _, _ -> null },
                     artwork = null,
                     totals = totals,
+                    hiddenCount = hiddenCount,
                     onBack = {},
                     onSongClick = {},
                     onSongLongClick = onSongLongClick,
@@ -107,6 +109,14 @@ class PlaylistDetailScreenTest {
         composeRule.onNodeWithTag(PLAYLIST_SUMMARY_TAG).assertTextEquals("3 songs · 1 hr 5 min")
         composeRule.onNodeWithText("alex · Updated 2 days ago").assertExists()
         composeRule.onNodeWithText("99 songs", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theFooterReportsSongsHiddenByLibrarySelection() {
+        render(ListTotals(songCount = 3, duration = 600), hiddenCount = 2)
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag(PLAYLIST_HIDDEN_TAG))
+        composeRule.onNodeWithTag(PLAYLIST_HIDDEN_TAG).assertTextEquals("2 songs hidden from turned-off libraries")
     }
 
     @Test

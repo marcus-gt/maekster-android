@@ -1315,6 +1315,44 @@ interface LibraryDao {
         downloadedOnly: Boolean,
     ): Flow<ListTotals>
 
+    /** Entries whose song the mirror holds in a library that is turned off; songs missing from the mirror don't count. */
+    @Query(
+        "SELECT COUNT(*) FROM playlist_songs " +
+            "JOIN library_songs mirrored ON mirrored.sourceId = playlist_songs.sourceId AND mirrored.id = playlist_songs.songId " +
+            "WHERE playlist_songs.sourceId = :sourceId AND playlist_songs.playlistId = :playlistId " +
+            "AND NOT EXISTS (SELECT 1 FROM songs WHERE songs.sourceId = mirrored.sourceId AND songs.id = mirrored.id)",
+    )
+    fun playlistHiddenCount(
+        sourceId: Long,
+        playlistId: String,
+    ): Flow<Int>
+
+    /** The server position of the nearest shown entry before [position], or null at the top. */
+    @Query(
+        "SELECT MAX(playlist_songs.position) FROM playlist_songs " +
+            "JOIN songs ON songs.sourceId = playlist_songs.sourceId AND songs.id = playlist_songs.songId " +
+            "WHERE playlist_songs.sourceId = :sourceId AND playlist_songs.playlistId = :playlistId " +
+            "AND playlist_songs.position < :position",
+    )
+    suspend fun previousShownPlaylistPosition(
+        sourceId: Long,
+        playlistId: String,
+        position: Long,
+    ): Long?
+
+    /** The server position of the nearest shown entry after [position], or null at the bottom. */
+    @Query(
+        "SELECT MIN(playlist_songs.position) FROM playlist_songs " +
+            "JOIN songs ON songs.sourceId = playlist_songs.sourceId AND songs.id = playlist_songs.songId " +
+            "WHERE playlist_songs.sourceId = :sourceId AND playlist_songs.playlistId = :playlistId " +
+            "AND playlist_songs.position > :position",
+    )
+    suspend fun nextShownPlaylistPosition(
+        sourceId: Long,
+        playlistId: String,
+        position: Long,
+    ): Long?
+
     @RawQuery(
         observedEntities = [
             VisibleAlbum::class,

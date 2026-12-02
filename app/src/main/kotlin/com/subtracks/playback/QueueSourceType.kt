@@ -75,5 +75,5 @@ private fun QueueKind.typeTitle(labelledByAlbum: Boolean): Int =
         QueueKind.Genre -> R.string.queue_type_genre
         QueueKind.Downloaded -> R.string.downloads_title
         QueueKind.Starred -> R.string.resources_filter_starred
-        QueueKind.Library, QueueKind.Order -> R.string.search_songs
+        QueueKind.Library, QueueKind.Order, QueueKind.Finishing -> R.string.search_songs
     }

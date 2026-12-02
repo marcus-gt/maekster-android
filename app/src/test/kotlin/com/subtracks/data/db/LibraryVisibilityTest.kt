@@ -212,6 +212,13 @@ class LibraryVisibilityTest {
                         "SELECT id FROM library_albums WHERE sourceId = :sourceId AND id > :afterId",
                         "SELECT id FROM library_songs WHERE sourceId = :sourceId AND id > :afterId",
                         "SELECT albumId, disc FROM library_discs WHERE sourceId = :sourceId",
+                        "JOIN library_songs mirrored ON mirrored.sourceId = playlist_songs.sourceId",
+                    ),
+                "QueueDao.kt" to
+                    setOf(
+                        "FROM library_songs WHERE sourceId = :sourceId AND id = :songId",
+                        "FROM library_songs songs ",
+                        "LEFT JOIN library_albums albums ON albums.sourceId = songs.sourceId",
                     ),
                 "SyncService.kt" to setOf("SELECT id, sortName FROM library_artists"),
                 "DownloadDao.kt" to

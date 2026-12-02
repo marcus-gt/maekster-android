@@ -85,6 +85,8 @@ class FakePlayerHandle : PlayerHandle {
 
     override fun itemUris(): List<String?> = uris.ifEmpty { items.map { "http://stream/${it.id}" } }
 
+    override fun itemIds(): List<String> = items.map { it.id }
+
     override fun replaceItem(
         index: Int,
         item: QueueItem,

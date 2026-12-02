@@ -540,7 +540,9 @@ data class DiscKey(
 
 // Library is the Library's Songs list; its refId is an encoded SongListSpec (sort, filters, search).
 // Stored by name. ArtistAppearances: the artist page's Appears On (credited songs on other artists' albums).
-enum class QueueKind { Playlist, Album, Song, Artist, Genre, Downloaded, Starred, Library, ArtistAppearances, Order }
+// Finishing: the playing song after its library was hidden (refId is the song id); it is removed once playback
+// leaves it, so the song plays out without hidden songs staying in the queue (LIB-07).
+enum class QueueKind { Playlist, Album, Song, Artist, Genre, Downloaded, Starred, Library, ArtistAppearances, Order, Finishing }
 
 @Entity(
     tableName = "queue_entries",
