@@ -409,7 +409,7 @@ class DownloadRepositoryTest {
             db.downloadDao().upsert(SongDownload(1, "s1", DownloadStatus.Completed))
             writeFile(1, "s1", "audio")
 
-            assertTrue(MusicFolderRepository(db.musicFolderDao()).setEnabled(1, "archive", false))
+            assertTrue(MusicFolderRepository(db).setEnabled(1, "archive", false))
             repository.reconcile()
 
             assertNull(dao.songOnce(1, "s1"))

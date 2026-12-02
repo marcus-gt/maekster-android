@@ -21,7 +21,6 @@ import com.subtracks.data.model.Disc
 import com.subtracks.data.model.DiscKey
 import com.subtracks.data.model.HomeGenreAlbum
 import com.subtracks.data.model.ListTotals
-import com.subtracks.data.model.MusicFolder
 import com.subtracks.data.model.Playlist
 import com.subtracks.data.model.PlaylistSearch
 import com.subtracks.data.model.PlaylistSong
@@ -144,8 +143,8 @@ internal val ARTIST_ART_UPDATE_SQL =
         "COALESCE((SELECT coverArts FROM covers WHERE covers.artistId = artists.id), '') AS coverArts, " +
         "COALESCE((SELECT coverArts FROM downloaded_covers " +
         "WHERE downloaded_covers.artistId = artists.id), '') AS downloadedCoverArts " +
-        "FROM artists WHERE artists.sourceId = :sourceId) " +
-        "UPDATE artists SET coverArts = desired.coverArts, downloadedCoverArts = desired.downloadedCoverArts " +
+        "FROM library_artists AS artists WHERE artists.sourceId = :sourceId) " +
+        "UPDATE library_artists AS artists SET coverArts = desired.coverArts, downloadedCoverArts = desired.downloadedCoverArts " +
         "FROM desired WHERE artists.rowid = desired.rowid AND " +
         "(artists.coverArts != desired.coverArts OR artists.downloadedCoverArts != desired.downloadedCoverArts)"
 
@@ -170,8 +169,8 @@ internal val DOWNLOADED_ARTIST_ART_UPDATE_SQL =
         "desired AS (SELECT artists.rowid AS rowid, " +
         "COALESCE((SELECT coverArts FROM downloaded_covers " +
         "WHERE downloaded_covers.artistId = artists.id), '') AS downloadedCoverArts " +
-        "FROM artists WHERE artists.sourceId = :sourceId AND artists.id IN (:artistIds)) " +
-        "UPDATE artists SET downloadedCoverArts = desired.downloadedCoverArts " +
+        "FROM library_artists AS artists WHERE artists.sourceId = :sourceId AND artists.id IN (:artistIds)) " +
+        "UPDATE library_artists AS artists SET downloadedCoverArts = desired.downloadedCoverArts " +
         "FROM desired WHERE artists.rowid = desired.rowid AND " +
         "artists.downloadedCoverArts != desired.downloadedCoverArts"
 
@@ -248,6 +247,18 @@ internal const val SONG_SEARCH_RANK =
         "WHEN substr(lower(songs.title), 1, length(:search)) = $SEARCH_TERM THEN 1 " +
         "WHEN instr(lower(songs.title), $SEARCH_TERM) > 0 THEN 2 ELSE 3 END"
 
+internal const val ALBUM_PLAY_DATA_SQL =
+    "UPDATE library_albums SET " +
+        "playCount = COALESCE((SELECT SUM(s.playCount) FROM songs s " +
+        "WHERE s.sourceId = library_albums.sourceId AND s.albumId = library_albums.id), 0), " +
+        "played = (SELECT MAX(s.played) FROM songs s " +
+        "WHERE s.sourceId = library_albums.sourceId AND s.albumId = library_albums.id) " +
+        "WHERE sourceId = :sourceId AND (" +
+        "playCount IS NOT COALESCE((SELECT SUM(s.playCount) FROM songs s " +
+        "WHERE s.sourceId = library_albums.sourceId AND s.albumId = library_albums.id), 0) " +
+        "OR played IS NOT (SELECT MAX(s.played) FROM songs s " +
+        "WHERE s.sourceId = library_albums.sourceId AND s.albumId = library_albums.id))"
+
 internal val ARTIST_AGGREGATES_SQL =
     "WITH credited AS (SELECT DISTINCT * FROM ($CREDITED_SONG_ROWS)), " +
         "credited_albums AS ($CREDITED_ALBUM_ROWS), " +
@@ -259,18 +270,18 @@ internal val ARTIST_AGGREGATES_SQL =
         "SELECT artistId AS id, COUNT(DISTINCT albumId) AS albumCount " +
         "FROM credited_albums GROUP BY artistId" +
         ") " +
-        "UPDATE artists SET songCount = c.songCount, albumCount = c.albumCount, " +
+        "UPDATE library_artists AS artists SET songCount = c.songCount, albumCount = c.albumCount, " +
         "playCount = c.playCount, played = c.played, credited = c.credited " +
         "FROM (SELECT artists.id AS id, COALESCE(totals.songCount, 0) AS songCount, " +
         "COALESCE(album_totals.albumCount, 0) AS albumCount, " +
         "COALESCE(totals.playCount, 0) AS playCount, totals.played AS played, " +
-        "((NOT EXISTS (SELECT 1 FROM album_artists WHERE sourceId = artists.sourceId) " +
-        "AND NOT EXISTS (SELECT 1 FROM song_artists WHERE sourceId = artists.sourceId)) " +
-        "OR EXISTS (SELECT 1 FROM album_artists aa " +
+        "((NOT EXISTS (SELECT 1 FROM library_album_artists WHERE sourceId = artists.sourceId) " +
+        "AND NOT EXISTS (SELECT 1 FROM library_song_artists WHERE sourceId = artists.sourceId)) " +
+        "OR EXISTS (SELECT 1 FROM library_album_artists aa " +
         "WHERE aa.sourceId = artists.sourceId AND aa.artistId = artists.id) " +
-        "OR EXISTS (SELECT 1 FROM song_artists sa " +
+        "OR EXISTS (SELECT 1 FROM library_song_artists sa " +
         "WHERE sa.sourceId = artists.sourceId AND sa.artistId = artists.id)) AS credited " +
-        "FROM artists LEFT JOIN totals ON totals.id = artists.id " +
+        "FROM library_artists AS artists LEFT JOIN totals ON totals.id = artists.id " +
         "LEFT JOIN album_totals ON album_totals.id = artists.id " +
         "WHERE artists.sourceId = :sourceId) c " +
         "WHERE artists.sourceId = :sourceId AND artists.id = c.id " +
@@ -315,18 +326,7 @@ interface LibraryDao {
     @Upsert
     suspend fun upsertPlaylistSongs(items: List<PlaylistSong>)
 
-    @Query(
-        "UPDATE library_albums SET " +
-            "playCount = COALESCE((SELECT SUM(s.playCount) FROM library_songs s " +
-            "WHERE s.sourceId = library_albums.sourceId AND s.albumId = library_albums.id), 0), " +
-            "played = (SELECT MAX(s.played) FROM library_songs s " +
-            "WHERE s.sourceId = library_albums.sourceId AND s.albumId = library_albums.id) " +
-            "WHERE sourceId = :sourceId AND (" +
-            "playCount IS NOT COALESCE((SELECT SUM(s.playCount) FROM library_songs s " +
-            "WHERE s.sourceId = library_albums.sourceId AND s.albumId = library_albums.id), 0) " +
-            "OR played IS NOT (SELECT MAX(s.played) FROM library_songs s " +
-            "WHERE s.sourceId = library_albums.sourceId AND s.albumId = library_albums.id))",
-    )
+    @Query(ALBUM_PLAY_DATA_SQL)
     suspend fun recomputeAlbumPlayData(sourceId: Long)
 
     @RawQuery
@@ -363,7 +363,7 @@ interface LibraryDao {
         recomputeDownloadedArtistArt(downloadedArtistArtQuery(sourceId, artistIds))
     }
 
-    @Query("UPDATE artists SET downloadedCoverArts = '' WHERE sourceId = :sourceId AND downloadedCoverArts != ''")
+    @Query("UPDATE library_artists SET downloadedCoverArts = '' WHERE sourceId = :sourceId AND downloadedCoverArts != ''")
     suspend fun clearDownloadedArtistArt(sourceId: Long)
 
     @Query("DELETE FROM artist_libraries WHERE sourceId = :sourceId")
@@ -384,10 +384,15 @@ interface LibraryDao {
     suspend fun populateArtistLibraries(sourceId: Long)
 
     @Transaction
-    suspend fun recomputeAggregates(sourceId: Long) {
+    suspend fun recomputeVisibleAggregates(sourceId: Long) {
         recomputeAlbumPlayData(sourceId)
         recomputeArtistAggregates(sourceId)
         recomputeArtistArt(sourceId)
+    }
+
+    @Transaction
+    suspend fun recomputeAggregates(sourceId: Long) {
+        recomputeVisibleAggregates(sourceId)
         clearArtistLibraries(sourceId)
         populateArtistLibraries(sourceId)
     }
@@ -426,7 +431,7 @@ interface LibraryDao {
     )
 
     @Query(
-        "UPDATE artists SET playCount = playCount + 1, played = MAX(COALESCE(played, :at), :at) " +
+        "UPDATE library_artists SET playCount = playCount + 1, played = MAX(COALESCE(played, :at), :at) " +
             "WHERE sourceId = :sourceId AND (" +
             "id = (SELECT artistId FROM albums WHERE sourceId = :sourceId AND id = :albumId) " +
             "OR id IN (SELECT artistId FROM album_artists WHERE sourceId = :sourceId AND albumId = :albumId) " +
@@ -682,7 +687,7 @@ interface LibraryDao {
     )
     fun decades(sourceId: Long): Flow<List<Long>>
 
-    @Query("UPDATE artists SET starred = :starred WHERE sourceId = :sourceId AND id = :id")
+    @Query("UPDATE library_artists SET starred = :starred WHERE sourceId = :sourceId AND id = :id")
     suspend fun setArtistStar(
         sourceId: Long,
         id: String,
@@ -706,7 +711,7 @@ interface LibraryDao {
     @Query("SELECT id FROM artists WHERE sourceId = :sourceId")
     suspend fun artistIds(sourceId: Long): List<String>
 
-    @Query("SELECT id FROM artists WHERE sourceId = :sourceId AND id > :afterId ORDER BY id LIMIT :limit")
+    @Query("SELECT id FROM library_artists WHERE sourceId = :sourceId AND id > :afterId ORDER BY id LIMIT :limit")
     suspend fun artistIdsAfter(
         sourceId: Long,
         afterId: String,
@@ -752,7 +757,7 @@ interface LibraryDao {
         limit: Int,
     ): List<String>
 
-    @Query("DELETE FROM artists WHERE sourceId = :sourceId AND id IN (:ids)")
+    @Query("DELETE FROM library_artists WHERE sourceId = :sourceId AND id IN (:ids)")
     suspend fun deleteArtists(
         sourceId: Long,
         ids: Collection<String>,
@@ -843,7 +848,7 @@ interface LibraryDao {
 
     // The fallback art reads albums and credits, but a successful sync writes sources after the
     // library changes, so observing artists and sources avoids invalidating on every song/album write.
-    @RawQuery(observedEntities = [Artist::class, Source::class, MusicFolder::class])
+    @RawQuery(observedEntities = [VisibleArtist::class, Source::class])
     fun artistsPaging(query: RoomRawQuery): PagingSource<Int, Artist>
 
     @Query(
@@ -872,7 +877,7 @@ interface LibraryDao {
 
     @RawQuery(
         observedEntities = [
-            VisibleAlbum::class, Artist::class, VisibleSong::class, SongDownload::class, Source::class,
+            VisibleAlbum::class, VisibleArtist::class, VisibleSong::class, SongDownload::class, Source::class,
             VisibleSongArtistRef::class, VisibleAlbumArtistRef::class,
         ],
     )
@@ -941,7 +946,7 @@ interface LibraryDao {
             SongDownload::class,
             VisibleAlbumArtistRef::class,
             VisibleSongArtistRef::class,
-            Artist::class,
+            VisibleArtist::class,
             Source::class,
             ArtistSearch::class,
         ],

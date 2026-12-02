@@ -556,19 +556,19 @@ class MigrationsTest {
     fun theFreshDatabaseCallbackOptimizesTheArtistSearchTriggers() =
         runTest {
             driver.open(":memory:").use { connection ->
-                applySchema(connection, 36)
+                applySchema(connection, versions.last())
                 connection.execSQL(
                     "INSERT INTO sources (id, name, address, isActive, createdAt) VALUES (1, 's', 'http://x', 1, 0)",
                 )
                 connection.execSQL(
-                    "INSERT INTO artists (sourceId, id, name, albumCount, starred) " +
+                    "INSERT INTO library_artists (sourceId, id, name, albumCount, starred) " +
                         "VALUES (1, 'ar1', 'Artist', 0, NULL)",
                 )
 
                 ArtistSearchTriggerOptimization.onOpen(connection)
                 assertTrue(artistSearchTriggersOptimized(connection))
                 val before = long(connection, "SELECT total_changes()")
-                connection.execSQL("UPDATE artists SET coverArts = 'a' WHERE id = 'ar1'")
+                connection.execSQL("UPDATE library_artists SET coverArts = 'a' WHERE id = 'ar1'")
 
                 assertEquals(before + 1, long(connection, "SELECT total_changes()"))
             }
@@ -893,6 +893,37 @@ class MigrationsTest {
                 connection.execSQL("DELETE FROM library_songs")
                 assertEquals(0L, long(connection, "SELECT COUNT(*) FROM song_search WHERE song_search MATCH 'Updated'"))
                 assertEquals(0L, long(connection, "SELECT COUNT(*) FROM song_downloads"))
+            }
+        }
+
+    @Test
+    fun artistVisibilityMigrationRebuildsSearchAndRefreshesDisabledSourceAggregates() =
+        runTest {
+            driver.open(":memory:").use { connection ->
+                applySchema(connection, 67)
+                connection.execSQL("INSERT INTO sources (id, name, address, isActive, createdAt) VALUES (1, 's', 'http://s', 1, 0)")
+                connection.execSQL("INSERT INTO music_folders VALUES (1, 'a', 'A', 0, 1), (1, 'b', 'B', 1, 0)")
+                connection.execSQL(
+                    "INSERT INTO artists (sourceId, id, name, albumCount) VALUES (1, 'shared', 'Shared', 2), (1, 'hidden', 'Hidden', 1)",
+                )
+                connection.execSQL(
+                    "INSERT INTO albums (sourceId, id, name, artistId, created, songCount, libraryId) " +
+                        "VALUES (1, 'a', 'A', 'shared', 0, 1, 'a'), (1, 'b', 'B', 'shared', 0, 1, 'b')",
+                )
+                connection.execSQL("INSERT INTO song_artists VALUES (1, 's', 0, 'hidden', 'Hidden')")
+                connection.execSQL("INSERT INTO songs (sourceId, id, title, albumId, libraryId) VALUES (1, 's', 'Track', 'b', 'b')")
+                val rowId = long(connection, "SELECT rowid FROM artists WHERE id = 'shared'")
+
+                MIGRATION_67_68.migrate(connection)
+                MIGRATION_68_69.migrate(connection)
+
+                assertEquals(1L, long(connection, "SELECT COUNT(*) FROM artists"))
+                assertEquals(1L, long(connection, "SELECT albumCount FROM artists WHERE id = 'shared'"))
+                assertEquals(rowId, long(connection, "SELECT rowid FROM artist_search WHERE artist_search MATCH 'Shared'"))
+                connection.execSQL("UPDATE library_artists SET name = 'Updated' WHERE id = 'shared'")
+                assertEquals(rowId, long(connection, "SELECT rowid FROM artist_search WHERE artist_search MATCH 'Updated'"))
+                connection.execSQL("UPDATE music_folders SET enabled = 1 WHERE id = 'b'")
+                assertEquals(2L, long(connection, "SELECT COUNT(*) FROM artists"))
             }
         }
 

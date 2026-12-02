@@ -70,7 +70,7 @@ data class ArtistRef(
 )
 
 @Entity(
-    tableName = "artists",
+    tableName = "library_artists",
     primaryKeys = ["sourceId", "id"],
     foreignKeys = [
         ForeignKey(
@@ -81,7 +81,7 @@ data class ArtistRef(
         ),
     ],
     indices = [
-        Index("sourceId"),
+        Index(name = "index_artists_sourceId", value = ["sourceId"]),
         Index(name = "index_artists_name", value = ["sourceId", "sortName", "id"]),
         Index(name = "index_artists_name_plain", value = ["sourceId", "name", "id"]),
         Index(

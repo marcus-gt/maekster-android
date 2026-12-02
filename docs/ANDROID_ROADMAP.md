@@ -1009,7 +1009,7 @@ in table order; each issue states its gate, acceptance criteria and handoff name
 | LIB-02 | [Mirror the server's libraries with an enabled flag](https://github.com/marcus-gt/maekster-android/issues/76) | LIB-01 | Complete |
 | LIB-03 | [Tag albums and songs with their library during sync](https://github.com/marcus-gt/maekster-android/issues/77) | LIB-02 | Complete |
 | LIB-04 | [Hide albums and songs from disabled libraries](https://github.com/marcus-gt/maekster-android/issues/78) | LIB-03 | Complete |
-| LIB-05 | [Artists and aggregates follow the enabled libraries](https://github.com/marcus-gt/maekster-android/issues/83) | LIB-04 | Not started |
+| LIB-05 | [Artists and aggregates follow the enabled libraries](https://github.com/marcus-gt/maekster-android/issues/83) | LIB-04 | Complete |
 | LIB-06 | [Settings: turn libraries on and off](https://github.com/marcus-gt/maekster-android/issues/85) | LIB-05 | Not started |
 | LIB-07 | [Playback, queue and playlists respect library selection](https://github.com/marcus-gt/maekster-android/issues/86) | LIB-05 (Q3 and Q4 answered in D21) | Not started |
 | LIB-08 | [Server-backed features stay within enabled libraries](https://github.com/marcus-gt/maekster-android/issues/87) | LIB-05 | Not started |

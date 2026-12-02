@@ -165,7 +165,7 @@ fun appModule(
     }
     single {
         com.subtracks.data.repo
-            .MusicFolderRepository(get<SubtracksDatabase>().musicFolderDao())
+            .MusicFolderRepository(get())
     }
     single<ServerActionSink> {
         PendingServerActionSink(

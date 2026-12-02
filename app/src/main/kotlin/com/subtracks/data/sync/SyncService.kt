@@ -72,7 +72,7 @@ class SyncService(
         source.artists().collect { batch ->
             if (batch.isEmpty()) return@collect
             changed =
-                write("artists", primaryKey, batch, preserved = setOf("albumCount"), markStale = true) { it.columns() } ||
+                write("library_artists", primaryKey, batch, preserved = setOf("albumCount"), markStale = true) { it.columns() } ||
                 changed
             batch.forEach { seen.add(idHash(it.id)) }
             artistsSynced += batch.size
@@ -260,7 +260,7 @@ class SyncService(
         val sortNames = HashMap<String, String>(ids.size)
         ids.toList().chunked(SQL_VARIABLES).forEach { chunk ->
             val placeholders = chunk.joinToString(",") { "?" }
-            usePrepared("SELECT id, sortName FROM artists WHERE sourceId = ? AND id IN ($placeholders)") { statement ->
+            usePrepared("SELECT id, sortName FROM library_artists WHERE sourceId = ? AND id IN ($placeholders)") { statement ->
                 statement.bindLong(1, sourceId)
                 chunk.forEachIndexed { index, id -> statement.bindText(index + 2, id) }
                 while (statement.step()) sortNames[statement.getText(0)] = statement.getText(1)

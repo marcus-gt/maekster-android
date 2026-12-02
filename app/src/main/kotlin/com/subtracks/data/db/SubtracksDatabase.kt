@@ -113,6 +113,7 @@ import com.subtracks.data.model.UpNextEntry
         TopSongsFetch::class,
     ],
     views = [
+        VisibleArtist::class,
         VisibleAlbum::class,
         VisibleSong::class,
         VisibleDisc::class,
@@ -122,7 +123,7 @@ import com.subtracks.data.model.UpNextEntry
         VisibleAlbumLabel::class,
         VisibleAlbumReleaseType::class,
     ],
-    version = 68,
+    version = 69,
     exportSchema = true,
 )
 @ColumnTypeConverters(

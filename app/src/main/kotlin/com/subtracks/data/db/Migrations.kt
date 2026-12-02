@@ -701,7 +701,7 @@ val MIGRATION_35_36 =
             connection.execSQL("ALTER TABLE `artists` ADD COLUMN `artistImageUrl` TEXT")
             connection.execSQL("ALTER TABLE `artists` ADD COLUMN `coverArts` TEXT NOT NULL DEFAULT ''")
             connection.execSQL("ALTER TABLE `artists` ADD COLUMN `downloadedCoverArts` TEXT NOT NULL DEFAULT ''")
-            optimizeArtistSearchTriggers(connection)
+            optimizeArtistSearchTriggers(connection, "artists")
             backfillArtistArt(connection)
         }
     }
@@ -1031,17 +1031,20 @@ internal fun artistSearchTriggersOptimized(connection: SQLiteConnection): Boolea
     return triggers.size == 2 && triggers.all { it.contains("UPDATE OF `name`, `sortName`") }
 }
 
-internal fun optimizeArtistSearchTriggers(connection: SQLiteConnection) {
+internal fun optimizeArtistSearchTriggers(
+    connection: SQLiteConnection,
+    content: String = "library_artists",
+) {
     connection.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_artist_search_BEFORE_UPDATE")
     connection.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_artist_search_AFTER_UPDATE")
     connection.execSQL(
         "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_artist_search_BEFORE_UPDATE " +
-            "BEFORE UPDATE OF `name`, `sortName` ON `artists` BEGIN " +
+            "BEFORE UPDATE OF `name`, `sortName` ON `$content` BEGIN " +
             "DELETE FROM `artist_search` WHERE `rowid`=OLD.`rowid`; END",
     )
     connection.execSQL(
         "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_artist_search_AFTER_UPDATE " +
-            "AFTER UPDATE OF `name`, `sortName` ON `artists` BEGIN " +
+            "AFTER UPDATE OF `name`, `sortName` ON `$content` BEGIN " +
             "INSERT INTO `artist_search`(`rowid`, `name`, `sortName`) " +
             "VALUES (NEW.`rowid`, NEW.`name`, NEW.`sortName`); END",
     )
@@ -1053,7 +1056,7 @@ private suspend fun backfillArtistArt(connection: SQLiteConnection) {
         while (statement.step()) sourceIds += statement.getLong(0)
     }
     sourceIds.forEach { sourceId ->
-        connection.prepare(ARTIST_ART_UPDATE_SQL).use { statement ->
+        connection.prepare(ARTIST_ART_UPDATE_SQL.replace("library_artists AS artists", "artists")).use { statement ->
             statement.bindLong(1, sourceId)
             statement.step()
         }
@@ -1196,6 +1199,28 @@ val MIGRATION_67_68 =
         }
     }
 
+val MIGRATION_68_69 =
+    object : Migration(68, 69) {
+        override suspend fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE artists RENAME TO library_artists")
+            for (event in listOf("BEFORE_UPDATE", "BEFORE_DELETE", "AFTER_UPDATE", "AFTER_INSERT")) {
+                connection.execSQL("DROP TRIGGER IF EXISTS room_fts_content_sync_artist_search_$event")
+            }
+            connection.execSQL("DROP TABLE artist_search")
+            createSearchIndex(connection, "artist_search", "library_artists", listOf("name", "sortName"))
+            optimizeArtistSearchTriggers(connection)
+            connection.execSQL("CREATE VIEW `artists` AS $VISIBLE_ARTISTS_SQL")
+            connection.prepare("SELECT DISTINCT sourceId FROM music_folders WHERE enabled = 0").use { sources ->
+                while (sources.step()) {
+                    val sourceId = sources.getLong(0)
+                    for (sql in listOf(ALBUM_PLAY_DATA_SQL, ARTIST_AGGREGATES_SQL, ARTIST_ART_UPDATE_SQL)) {
+                        connection.execSQL(sql.replace(":sourceId", sourceId.toString()))
+                    }
+                }
+            }
+        }
+    }
+
 val MIGRATIONS: Array<Migration> =
     arrayOf(
         MIGRATION_1_2,
@@ -1265,4 +1290,5 @@ val MIGRATIONS: Array<Migration> =
         MIGRATION_65_66,
         MIGRATION_66_67,
         MIGRATION_67_68,
+        MIGRATION_68_69,
     )

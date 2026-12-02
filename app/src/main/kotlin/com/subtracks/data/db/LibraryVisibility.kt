@@ -60,3 +60,20 @@ internal const val VISIBLE_ALBUM_RELEASE_TYPES_SQL =
 
 @DatabaseView(viewName = "album_release_types", value = VISIBLE_ALBUM_RELEASE_TYPES_SQL)
 class VisibleAlbumReleaseType
+
+internal const val VISIBLE_ARTISTS_SQL =
+    """
+    SELECT artist.rowid AS rowid, artist.* FROM library_artists artist
+    WHERE NOT EXISTS (SELECT 1 FROM music_folders WHERE sourceId = artist.sourceId AND enabled = 0)
+       OR EXISTS (SELECT 1 FROM albums WHERE sourceId = artist.sourceId AND artistId = artist.id)
+       OR EXISTS (SELECT 1 FROM songs WHERE sourceId = artist.sourceId AND artistId = artist.id)
+       OR EXISTS (SELECT 1 FROM album_artists WHERE sourceId = artist.sourceId AND artistId = artist.id)
+       OR EXISTS (SELECT 1 FROM song_artists WHERE sourceId = artist.sourceId AND artistId = artist.id)
+       OR (NOT EXISTS (SELECT 1 FROM library_albums WHERE sourceId = artist.sourceId AND artistId = artist.id)
+           AND NOT EXISTS (SELECT 1 FROM library_songs WHERE sourceId = artist.sourceId AND artistId = artist.id)
+           AND NOT EXISTS (SELECT 1 FROM library_album_artists WHERE sourceId = artist.sourceId AND artistId = artist.id)
+           AND NOT EXISTS (SELECT 1 FROM library_song_artists WHERE sourceId = artist.sourceId AND artistId = artist.id))
+    """
+
+@DatabaseView(viewName = "artists", value = VISIBLE_ARTISTS_SQL)
+class VisibleArtist

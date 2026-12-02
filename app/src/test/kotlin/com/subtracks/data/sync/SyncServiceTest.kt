@@ -58,7 +58,7 @@ class SyncServiceTest {
         runTest {
             insertSource()
             insertSource(id = 2)
-            val repo = MusicFolderRepository(db.musicFolderDao())
+            val repo = MusicFolderRepository(db)
             val main = MusicFolder(1, "main", "Main", 0)
             val archive = MusicFolder(1, "archive", "Archive", 1)
             val other = main.copy(sourceId = 2)
@@ -151,7 +151,7 @@ class SyncServiceTest {
             val dao = db.musicFolderDao()
             dao.reconcile(1, listOf(main, archive))
             dao.reconcile(2, listOf(main.copy(sourceId = 2)))
-            val repo = MusicFolderRepository(dao)
+            val repo = MusicFolderRepository(db)
 
             assertTrue(repo.setEnabled(1, archive.id, false))
             assertFalse(repo.setEnabled(1, main.id, false))
