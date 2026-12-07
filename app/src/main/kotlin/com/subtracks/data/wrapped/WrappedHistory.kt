@@ -8,7 +8,9 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 
 enum class WrappedHistorySource {
@@ -47,18 +49,30 @@ class WrappedHistory internal constructor(
                 (period as? WrappedPeriod.Month)?.let {
                     WrappedPeriod.Year(it.value.year).bounds(today, zone).cacheKey()
                 }
+            val coveredUntil = minOf(bounds.until, today.plusDays(1).atStartOfDay(zone).toEpochSecond())
             val snapshot =
                 configured?.let {
                     history.load(
                         account = it,
                         bounds = bounds,
                         cachePeriod = key,
-                        coveredUntil = minOf(bounds.until, today.plusDays(1).atStartOfDay(zone).toEpochSecond()),
+                        coveredUntil = coveredUntil,
                         finalized = bounds.until < todayStart - 2 * 86_400,
                         refresh = refresh,
                         canFetch = canFetch(),
                         enclosingYear = enclosingYear,
                         allTimeFallback = allTimeKey.takeUnless { period == WrappedPeriod.AllTime },
+                        monthFallbacks =
+                            if (period is WrappedPeriod.Month) {
+                                emptySequence()
+                            } else {
+                                monthCacheKeys(
+                                    bounds,
+                                    coveredUntil,
+                                    today,
+                                    zone,
+                                )
+                            },
                     )
                 }
             if (snapshot != null) {
@@ -75,3 +89,20 @@ class WrappedHistory internal constructor(
 }
 
 private fun WrappedBounds.cacheKey() = "$from|$until"
+
+private fun monthCacheKeys(
+    bounds: WrappedBounds,
+    coveredUntil: Long,
+    today: LocalDate,
+    zone: ZoneId,
+): Sequence<String> =
+    sequence {
+        if (coveredUntil <= bounds.from) return@sequence
+        var month = YearMonth.from(Instant.ofEpochSecond(coveredUntil - 1).atZone(zone))
+        while (true) {
+            val monthBounds = WrappedPeriod.Month(month).bounds(today, zone)
+            if (monthBounds.until <= bounds.from) break
+            yield(monthBounds.cacheKey())
+            month = month.minusMonths(1)
+        }
+    }

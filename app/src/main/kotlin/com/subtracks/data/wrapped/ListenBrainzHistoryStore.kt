@@ -35,6 +35,7 @@ internal class ListenBrainzHistoryStore(
         canFetch: Boolean,
         enclosingYear: String?,
         allTimeFallback: String?,
+        monthFallbacks: Sequence<String>,
     ): HistorySnapshot? =
         withContext(Dispatchers.IO) {
             lock.withLock {
@@ -80,11 +81,29 @@ internal class ListenBrainzHistoryStore(
                         .filter { it.overlaps(bounds) }
                         .maxByOrNull { it.coverageFor(bounds) }
                         ?.within(bounds)
+                        ?: cachedMonths(account, bounds, monthFallbacks)
                 }
                 save(file, fetched, finalized, coveredUntil)
                 HistorySnapshot(fetched, cached = false)
             }
         }
+
+    private fun cachedMonths(
+        account: ListenBrainzHistoryAccount,
+        bounds: WrappedBounds,
+        monthFallbacks: Sequence<String>,
+    ): HistorySnapshot? {
+        var found = false
+        val listens =
+            buildList {
+                for (key in monthFallbacks) {
+                    val month = read(cacheFile(account, key))?.takeIf { it.overlaps(bounds) } ?: continue
+                    found = true
+                    addAll(month.within(bounds).listens)
+                }
+            }
+        return if (found) HistorySnapshot(listens, cached = true) else null
+    }
 
     private fun cacheFile(
         account: ListenBrainzHistoryAccount,

@@ -309,6 +309,34 @@ class WrappedHistoryTest {
         }
 
     @Test
+    fun cachedMonthsServeBroaderPeriodsOffline() =
+        runBlocking {
+            val previousMonth = WrappedPeriod.Month(period.value.minusMonths(1))
+            val previousBounds = previousMonth.bounds(today, zone)
+            val online =
+                history(account) { _, before ->
+                    when (before) {
+                        previousBounds.until -> listOf(listen(previousBounds.from, "earlier"))
+                        bounds.until -> listOf(listen(bounds.from, "later"))
+                        else -> error("Unexpected history cursor")
+                    }
+                }
+            online.plays(7, previousMonth, today, zone).first()
+            online.plays(7, period, today, zone).first()
+
+            val offline = history(account, canFetch = false) { _, _ -> error("Unexpected network request") }
+            for (broader in listOf(WrappedPeriod.Year(today.year), WrappedPeriod.AllTime)) {
+                val result = offline.plays(7, broader, today, zone).first()
+                assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, result.source)
+                assertEquals(listOf("later", "earlier"), result.plays.map { it.trackId })
+                assertFalse(result.fellBackToDevice)
+            }
+
+            val otherYear = offline.plays(7, WrappedPeriod.Year(today.year - 1), today, zone).first()
+            assertEquals(WrappedHistoryResult(listOf(devicePlay), WrappedHistorySource.DEVICE, fellBackToDevice = true), otherYear)
+        }
+
+    @Test
     fun allTimeSnapshotDoesNotMaskDeviceHistoryForAWhollyUncachedPeriod() =
         runBlocking {
             val all = WrappedPeriod.AllTime
