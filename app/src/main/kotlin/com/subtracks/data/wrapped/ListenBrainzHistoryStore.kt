@@ -35,7 +35,7 @@ internal class ListenBrainzHistoryStore(
         canFetch: Boolean,
         enclosingYear: String?,
         allTimeFallback: String?,
-        monthFallbacks: Sequence<String>,
+        monthFallbacks: Sequence<WrappedBounds>,
     ): HistorySnapshot? =
         withContext(Dispatchers.IO) {
             lock.withLock {
@@ -60,8 +60,7 @@ internal class ListenBrainzHistoryStore(
                                 .orEmpty()
                         try {
                             val from = previous.maxOfOrNull { it.listenedAt } ?: bounds.from
-                            (fetch(account, bounds.copy(from = from)) + previous)
-                                .distinctBy { Triple(it.listenedAt, it.track.trackName, it.track.artistName) }
+                            mergeListens(fetch(account, bounds.copy(from = from)), previous)
                         } catch (_: ListenBrainzException) {
                             null
                         }
@@ -77,11 +76,23 @@ internal class ListenBrainzHistoryStore(
                         return@withLock periodSnapshot.within(bounds)
                     }
                     val allTime = allTimeFallback?.let { read(cacheFile(account, it)) }
-                    return@withLock listOfNotNull(periodSnapshot, allTime)
-                        .filter { it.overlaps(bounds) }
-                        .maxByOrNull { it.coverageFor(bounds) }
-                        ?.within(bounds)
-                        ?: cachedMonths(account, bounds, monthFallbacks)
+                    val best =
+                        listOfNotNull(periodSnapshot, allTime)
+                            .filter { it.overlaps(bounds) }
+                            .maxByOrNull { it.coverageFor(bounds) }
+                    val missingFrom = best?.coveredUntil ?: if (best == null) bounds.from else coveredUntil
+                    val recentMonths =
+                        if (missingFrom < coveredUntil) {
+                            cachedMonths(account, bounds.copy(from = missingFrom), monthFallbacks)
+                        } else {
+                            null
+                        }
+                    val broad = best?.within(bounds)
+                    return@withLock when {
+                        recentMonths == null -> broad
+                        broad == null -> recentMonths
+                        else -> HistorySnapshot(mergeListens(recentMonths.listens, broad.listens), cached = true)
+                    }
                 }
                 save(file, fetched, finalized, coveredUntil)
                 HistorySnapshot(fetched, cached = false)
@@ -91,19 +102,27 @@ internal class ListenBrainzHistoryStore(
     private fun cachedMonths(
         account: ListenBrainzHistoryAccount,
         bounds: WrappedBounds,
-        monthFallbacks: Sequence<String>,
+        monthFallbacks: Sequence<WrappedBounds>,
     ): HistorySnapshot? {
         var found = false
         val listens =
             buildList {
-                for (key in monthFallbacks) {
-                    val month = read(cacheFile(account, key))?.takeIf { it.overlaps(bounds) } ?: continue
+                for (monthBounds in monthFallbacks.takeWhile { it.until > bounds.from }) {
+                    val month = read(cacheFile(account, monthBounds.cacheKey()))?.takeIf { it.overlaps(bounds) } ?: continue
                     found = true
                     addAll(month.within(bounds).listens)
                 }
             }
         return if (found) HistorySnapshot(listens, cached = true) else null
     }
+
+    private fun mergeListens(
+        newer: List<HistoryListen>,
+        older: List<HistoryListen>,
+    ): List<HistoryListen> =
+        (newer + older)
+            .distinctBy { Triple(it.listenedAt, it.track.trackName, it.track.artistName) }
+            .sortedByDescending { it.listenedAt }
 
     private fun cacheFile(
         account: ListenBrainzHistoryAccount,

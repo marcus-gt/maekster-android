@@ -309,6 +309,34 @@ class WrappedHistoryTest {
         }
 
     @Test
+    fun newerCachedMonthExtendsStaleBroadSnapshotsOffline() =
+        runBlocking {
+            val broadPeriods = listOf(WrappedPeriod.Year(today.year), WrappedPeriod.AllTime)
+            val earlier = period.value.atDay(1).minusDays(1)
+            val oldListen = listen(bounds.from - 1, "November")
+            val newListen = listen(bounds.from, "December")
+            val original =
+                history(account) { _, before ->
+                    if (before > oldListen.listenedAt) listOf(oldListen) else emptyList()
+                }
+            for (broad in broadPeriods) {
+                original.plays(7, broad, earlier, zone).first()
+            }
+            val monthly =
+                history(account) { _, before ->
+                    if (before == bounds.until) listOf(newListen, oldListen) else emptyList()
+                }
+            monthly.plays(7, period, today, zone).first()
+
+            val offline = history(account, canFetch = false) { _, _ -> error("Unexpected network request") }
+            for (broad in broadPeriods) {
+                val result = offline.plays(7, broad, today, zone).first()
+                assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, result.source)
+                assertEquals(listOf("December", "November"), result.plays.map { it.trackId })
+            }
+        }
+
+    @Test
     fun cachedMonthsServeBroaderPeriodsOffline() =
         runBlocking {
             val previousMonth = WrappedPeriod.Month(period.value.minusMonths(1))

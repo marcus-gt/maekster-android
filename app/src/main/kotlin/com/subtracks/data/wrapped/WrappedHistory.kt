@@ -66,7 +66,7 @@ class WrappedHistory internal constructor(
                             if (period is WrappedPeriod.Month) {
                                 emptySequence()
                             } else {
-                                monthCacheKeys(
+                                cachedMonthBounds(
                                     bounds,
                                     coveredUntil,
                                     today,
@@ -88,21 +88,21 @@ class WrappedHistory internal constructor(
         }.flowOn(Dispatchers.Default)
 }
 
-private fun WrappedBounds.cacheKey() = "$from|$until"
+internal fun WrappedBounds.cacheKey() = "$from|$until"
 
-private fun monthCacheKeys(
+private fun cachedMonthBounds(
     bounds: WrappedBounds,
     coveredUntil: Long,
     today: LocalDate,
     zone: ZoneId,
-): Sequence<String> =
+): Sequence<WrappedBounds> =
     sequence {
         if (coveredUntil <= bounds.from) return@sequence
         var month = YearMonth.from(Instant.ofEpochSecond(coveredUntil - 1).atZone(zone))
         while (true) {
             val monthBounds = WrappedPeriod.Month(month).bounds(today, zone)
             if (monthBounds.until <= bounds.from) break
-            yield(monthBounds.cacheKey())
+            yield(monthBounds)
             month = month.minusMonths(1)
         }
     }
