@@ -48,6 +48,31 @@ class OkHttpListenBrainzApiTest {
     }
 
     @Test
+    fun historyUsesPublicAccountCursorAndPrefersMappedRecording() {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {"payload":{"listens":[{"listened_at":10,"track_metadata":{
+                  "track_name":"Song","artist_name":"Artist","release_name":"Album",
+                  "additional_info":{"duration":200,"recording_mbid":"submitted"},
+                  "mbid_mapping":{"recording_mbid":"mapped"}
+                }}]}}
+                """.trimIndent(),
+            ),
+        )
+
+        val result = runBlocking { api.historyPage(ListenBrainzHistoryAccount(root, "listener/name"), 11) }
+
+        assertEquals(listOf(HistoryListen(10, track, "mapped")), result)
+        val request = server.takeRequest()
+        val url = checkNotNull(request.requestUrl)
+        assertEquals("/1/user/listener%2Fname/listens", url.encodedPath)
+        assertEquals("11", url.queryParameter("max_ts"))
+        assertEquals(ListenBrainzApi.MAX_LISTENS_PER_REQUEST.toString(), url.queryParameter("count"))
+        assertNull(request.getHeader("Authorization"))
+    }
+
+    @Test
     fun anInvalidTokenIsAResultNotAnError() {
         server.enqueue(MockResponse().setBody("""{"code":200,"valid":false}"""))
         server.enqueue(MockResponse().setResponseCode(401))

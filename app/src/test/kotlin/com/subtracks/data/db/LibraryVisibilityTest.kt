@@ -4,6 +4,8 @@ import androidx.paging.PagingSource
 import androidx.room3.Transactor
 import androidx.room3.useWriterConnection
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtracks.data.listenbrainz.HistoryListen
+import com.subtracks.data.listenbrainz.ListenTrack
 import com.subtracks.data.model.Artist
 import com.subtracks.data.model.DownloadStatus
 import com.subtracks.data.model.PinKind
@@ -18,6 +20,10 @@ import com.subtracks.data.prefs.ListQuery
 import com.subtracks.data.prefs.PlaylistSort
 import com.subtracks.data.prefs.SortNameMode
 import com.subtracks.data.repo.MusicFolderRepository
+import com.subtracks.data.wrapped.DeviceWrappedHistory
+import com.subtracks.data.wrapped.WrappedListenMatcher
+import com.subtracks.data.wrapped.WrappedPeriod
+import com.subtracks.data.wrapped.WrappedRecap
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -28,6 +34,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 @RunWith(AndroidJUnit4::class)
 class LibraryVisibilityTest {
@@ -254,6 +262,114 @@ class LibraryVisibilityTest {
             }
         }
 
+    @Test
+    fun wrappedRecapTracksVisibleDeviceHistory() =
+        runBlocking {
+            val db = createFileTestDatabase("wrapped-visibility.db")
+            try {
+                val id = db.sourcesDao().insertSource(Source(name = "test", address = "http://localhost", isActive = true, createdAt = 0))
+                val other = db.sourcesDao().insertSource(Source(name = "other", address = "http://other", isActive = false, createdAt = 0))
+                db.useWriterConnection { writer ->
+                    writer.execute("INSERT INTO music_folders (sourceId, id, name, position) VALUES ($id, 'a', 'A', 0), ($id, 'b', 'B', 1)")
+                    writer.execute(
+                        "INSERT INTO library_songs (sourceId, id, albumId, artistId, title, album, artist, libraryId, duration) VALUES " +
+                            "($id, 'a', 'album-a', 'artist-a', 'Alpha', 'Album A', 'Artist A', 'a', 60), " +
+                            "($id, 'b', 'album-b', 'artist-b', 'Beta', 'Album B', 'Artist B', 'b', 120), " +
+                            "($id, 'pruned', NULL, NULL, 'Pruned', NULL, NULL, 'a', NULL), " +
+                            "($other, 'b', NULL, NULL, 'Other server', NULL, NULL, NULL, 600)",
+                    )
+                    writer.execute(
+                        "INSERT INTO library_song_genres VALUES ($id, 'a', 0, 'Jazz'), ($id, 'a', 1, 'Fusion'), ($id, 'b', 0, 'Rock')",
+                    )
+                }
+                val dao = db.libraryDao()
+                val year = WrappedPeriod.Year(2025)
+                val today = LocalDate.of(2026, 1, 1)
+                val zone = ZoneOffset.UTC
+                val bounds = year.bounds(today, zone)
+                dao.recordPlay(id, "a", bounds.from - 1)
+                dao.recordPlay(id, "a", bounds.from)
+                dao.recordPlay(id, "b", bounds.from + 1)
+                dao.recordPlay(id, "pruned", bounds.from + 2)
+                dao.recordPlay(id, "b", bounds.until)
+                dao.recordPlay(other, "b", bounds.from + 1)
+                dao.deleteSongs(id, listOf("pruned"))
+
+                val history = DeviceWrappedHistory(db.playEventDao())
+                val updates = Channel<WrappedRecap>(Channel.UNLIMITED)
+                val observer = launch { history.recap(id, year, today, zone).collect { updates.send(it) } }
+                val folders = MusicFolderRepository(db)
+                try {
+                    withTimeout(10_000) {
+                        val both = updates.receive()
+                        assertEquals(3, both.playCount)
+                        assertEquals(180_000L, both.listenedMs)
+                        assertEquals("Rock", both.dominantGenre)
+                        assertEquals("Pruned", both.last?.title)
+                        assertEquals(listOf("album-b", "album-a"), both.topAlbums.map { it.id })
+                        assertEquals(listOf("artist-b", "artist-a"), both.topArtists.map { it.id })
+
+                        assertTrue(folders.setEnabled(id, "b", false))
+                        val visible = updates.receive()
+                        assertEquals(2, visible.playCount)
+                        assertEquals(60_000L, visible.listenedMs)
+                        assertEquals("Jazz", visible.dominantGenre)
+                        assertEquals(setOf("a", "pruned"), visible.topTracks.map { it.id }.toSet())
+                        assertEquals(5L, db.playEventDao().count(id))
+
+                        assertTrue(folders.setEnabled(id, "b", true))
+                        assertEquals(both, updates.receive())
+                    }
+                } finally {
+                    observer.cancel()
+                }
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun wrappedListensMatchWithinSourceAndExcludeHiddenSongs() =
+        runBlocking {
+            val db = createFileTestDatabase("wrapped-listens.db")
+            try {
+                val id = db.sourcesDao().insertSource(Source(name = "test", address = "http://localhost", isActive = true, createdAt = 0))
+                val other = db.sourcesDao().insertSource(Source(name = "other", address = "http://other", isActive = false, createdAt = 0))
+                db.useWriterConnection { writer ->
+                    writer.execute("INSERT INTO music_folders (sourceId, id, name, position) VALUES ($id, 'a', 'A', 0), ($id, 'b', 'B', 1)")
+                    writer.execute(
+                        "INSERT INTO library_songs (sourceId, id, title, artist, libraryId, musicBrainzId, duration) VALUES " +
+                            "($id, 'visible', 'Alpha (Take 2)', 'Artist A', NULL, NULL, 60), " +
+                            "($id, 'hidden', 'Beta', 'Artist B', 'b', 'recording', 120), " +
+                            "($id, 'a-split', 'Duet', 'Artist D', 'a', NULL, 90), " +
+                            "($id, 'z-exact', 'Duet', 'Artist D & Guest', 'b', NULL, 100), " +
+                            "($other, 'foreign', 'Outside', 'Artist C', NULL, NULL, 600)",
+                    )
+                    writer.execute("INSERT INTO library_song_genres VALUES ($id, 'visible', 0, 'Jazz')")
+                }
+                val matcher = WrappedListenMatcher(db.libraryDao())
+                val listens =
+                    listOf(
+                        HistoryListen(1, ListenTrack("Alpha - Live / Take 2", "Artist A & Guest")),
+                        HistoryListen(2, ListenTrack("Renamed Beta", "An Alias"), "RECORDING"),
+                        HistoryListen(3, ListenTrack("Duet", "Artist D & Guest")),
+                        HistoryListen(4, ListenTrack("Outside", "Artist C")),
+                    )
+                val both = matcher.plays(id, listens)
+                assertEquals(listOf("visible", "hidden", "z-exact", "lb:track:outside|artist c"), both.map { it.trackId })
+                assertEquals("Jazz", both.first().genre)
+                assertEquals(60_000L, both.first().trackDurationMs)
+
+                val folders = MusicFolderRepository(db)
+                assertTrue(folders.setEnabled(id, "b", false))
+                assertEquals(listOf(both.first(), both.last()), matcher.plays(id, listens))
+                assertTrue(folders.setEnabled(id, "b", true))
+                assertEquals(both, matcher.plays(id, listens))
+            } finally {
+                db.close()
+            }
+        }
+
     private suspend fun Transactor.execute(sql: String) {
         usePrepared(sql) { it.step() }
     }
@@ -276,6 +392,7 @@ class LibraryVisibilityTest {
                         "FROM library_songs s JOIN library_song_artists credit",
                         "SELECT id FROM library_albums WHERE sourceId = :sourceId AND id > :afterId",
                         "SELECT id FROM library_songs WHERE sourceId = :sourceId AND id > :afterId",
+                        "SELECT mirrored.* FROM library_songs mirrored",
                         "SELECT albumId, disc FROM library_discs WHERE sourceId = :sourceId",
                         "JOIN library_songs mirrored ON mirrored.sourceId = playlist_songs.sourceId",
                     ),
@@ -286,6 +403,7 @@ class LibraryVisibilityTest {
                         "LEFT JOIN library_albums albums ON albums.sourceId = songs.sourceId",
                     ),
                 "MixDao.kt" to setOf("SELECT id, artistId FROM library_songs WHERE sourceId = :sourceId AND id IN (:ids)"),
+                "PlayEventDao.kt" to setOf("SELECT 1 FROM library_songs mirrored WHERE mirrored.sourceId = event.sourceId"),
                 "SyncService.kt" to setOf("SELECT id, sortName FROM library_artists"),
                 "DownloadDao.kt" to
                     setOf(

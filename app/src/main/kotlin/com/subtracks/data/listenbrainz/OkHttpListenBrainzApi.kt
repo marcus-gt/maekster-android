@@ -28,7 +28,56 @@ class OkHttpListenBrainzApi(
             .callTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
             .build(),
-) : ListenBrainzApi {
+) : ListenBrainzApi,
+    ListenBrainzHistoryApi {
+    override suspend fun historyPage(
+        account: ListenBrainzHistoryAccount,
+        before: Long,
+    ): List<HistoryListen> {
+        val url =
+            endpoint(account.root, "1/user")
+                .newBuilder()
+                .addPathSegment(account.username)
+                .addPathSegment("listens")
+                .addQueryParameter("max_ts", before.toString())
+                .addQueryParameter("count", ListenBrainzApi.MAX_LISTENS_PER_REQUEST.toString())
+                .build()
+        val request =
+            Request
+                .Builder()
+                .url(url)
+                .header("User-Agent", UserAgent.value)
+                .header("Accept", "application/json")
+                .build()
+        val response = execute(request)
+        if (response.status != 200) throw failure(response)
+        try {
+            val listens = JSONObject(response.body.orEmpty()).getJSONObject("payload").getJSONArray("listens")
+            return List(listens.length()) { index ->
+                val listen = listens.getJSONObject(index)
+                val metadata = listen.getJSONObject("track_metadata")
+                val info = metadata.optJSONObject("additional_info")
+                HistoryListen(
+                    listenedAt = listen.getLong("listened_at"),
+                    track =
+                        ListenTrack(
+                            trackName = metadata.getString("track_name"),
+                            artistName = metadata.getString("artist_name"),
+                            releaseName = metadata.optionalText("release_name"),
+                            durationMs =
+                                info?.optLong("duration_ms")?.takeIf { it > 0 }
+                                    ?: info?.optLong("duration")?.takeIf { it in 1..Long.MAX_VALUE / 1000 }?.times(1000),
+                        ),
+                    recordingId =
+                        metadata.optJSONObject("mbid_mapping")?.optionalText("recording_mbid")
+                            ?: info?.optionalText("recording_mbid"),
+                )
+            }
+        } catch (failure: JSONException) {
+            throw ListenBrainzException.Decoding(failure)
+        }
+    }
+
     override suspend fun validateToken(
         root: String,
         token: String,

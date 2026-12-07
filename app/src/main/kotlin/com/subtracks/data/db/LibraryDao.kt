@@ -30,6 +30,7 @@ import com.subtracks.data.model.Song
 import com.subtracks.data.model.SongDownload
 import com.subtracks.data.model.SongSearch
 import com.subtracks.data.model.Source
+import com.subtracks.data.wrapped.WrappedMatch
 import kotlinx.coroutines.flow.Flow
 
 internal const val PLAYLIST_SONGS_SELECT =
@@ -752,6 +753,33 @@ interface LibraryDao {
         afterId: String,
         limit: Int,
     ): List<String>
+
+    @Query(
+        """
+        SELECT mirrored.* FROM library_songs mirrored
+        WHERE mirrored.sourceId = :sourceId AND mirrored.id > :afterId
+        ORDER BY mirrored.id LIMIT :limit
+        """,
+    )
+    suspend fun wrappedMatchPage(
+        sourceId: Long,
+        afterId: String,
+        limit: Int,
+    ): List<Song>
+
+    @Query(
+        """
+        SELECT song.id AS trackId, song.title, song.artist AS artistName, song.albumId, song.album AS albumTitle,
+               song.artistId, song.duration AS durationSeconds,
+               (SELECT genre FROM song_genres WHERE sourceId = song.sourceId AND songId = song.id
+                ORDER BY position LIMIT 1) AS genre
+        FROM songs song WHERE song.sourceId = :sourceId AND song.id IN (:ids)
+        """,
+    )
+    suspend fun visibleWrappedMatches(
+        sourceId: Long,
+        ids: List<String>,
+    ): List<WrappedMatch>
 
     @Query("SELECT id FROM library_songs WHERE sourceId = :sourceId AND id > :afterId ORDER BY id LIMIT :limit")
     suspend fun songIdsAfter(

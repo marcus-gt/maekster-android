@@ -159,6 +159,12 @@ class ListenBrainzRepository(
             }
         }
 
+    suspend fun historyAccount(): ListenBrainzHistoryAccount? {
+        val settings = prefs.listenBrainz().first()
+        val username = settings.username?.takeIf { it.isNotBlank() } ?: return null
+        return ListenBrainzHistoryAccount(settings.root, username)
+    }
+
     private suspend fun account(): Account? {
         val settings = prefs.listenBrainz().first()
         if (!settings.enabled) return null

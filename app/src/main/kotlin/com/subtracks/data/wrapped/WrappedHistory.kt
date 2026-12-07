@@ -1,0 +1,77 @@
+package com.subtracks.data.wrapped
+
+import com.subtracks.data.listenbrainz.HistoryListen
+import com.subtracks.data.listenbrainz.ListenBrainzHistoryAccount
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import java.time.LocalDate
+import java.time.ZoneId
+
+enum class WrappedHistorySource {
+    LISTENBRAINZ,
+    LISTENBRAINZ_CACHE,
+    DEVICE,
+}
+
+data class WrappedHistoryResult(
+    val plays: List<WrappedPlay>,
+    val source: WrappedHistorySource,
+    val fellBackToDevice: Boolean = false,
+)
+
+class WrappedHistory internal constructor(
+    private val account: suspend () -> ListenBrainzHistoryAccount?,
+    private val history: ListenBrainzHistoryStore,
+    private val match: suspend (Long, List<HistoryListen>) -> List<WrappedPlay>,
+    private val device: DeviceWrappedHistory,
+    private val canFetch: suspend () -> Boolean,
+) {
+    fun plays(
+        sourceId: Long,
+        period: WrappedPeriod,
+        today: LocalDate,
+        zone: ZoneId,
+        refresh: Boolean = false,
+    ): Flow<WrappedHistoryResult> =
+        flow {
+            val configured = account()
+            val bounds = period.bounds(today, zone)
+            val todayStart = today.atStartOfDay(zone).toEpochSecond()
+            val allTimeKey = "all|${zone.id}"
+            val key = if (period == WrappedPeriod.AllTime) allTimeKey else bounds.cacheKey()
+            val enclosingYear =
+                (period as? WrappedPeriod.Month)?.let {
+                    WrappedPeriod.Year(it.value.year).bounds(today, zone).cacheKey()
+                }
+            val snapshot =
+                configured?.let {
+                    history.load(
+                        account = it,
+                        bounds = bounds,
+                        cachePeriod = key,
+                        coveredUntil = minOf(bounds.until, today.plusDays(1).atStartOfDay(zone).toEpochSecond()),
+                        finalized = bounds.until < todayStart - 2 * 86_400,
+                        refresh = refresh,
+                        canFetch = canFetch(),
+                        enclosingYear = enclosingYear,
+                        allTimeFallback = allTimeKey.takeUnless { period == WrappedPeriod.AllTime },
+                    )
+                }
+            if (snapshot != null) {
+                val source = if (snapshot.cached) WrappedHistorySource.LISTENBRAINZ_CACHE else WrappedHistorySource.LISTENBRAINZ
+                emit(WrappedHistoryResult(match(sourceId, snapshot.listens), source))
+            } else {
+                emitAll(
+                    device.plays(sourceId, period, today, zone).map {
+                        WrappedHistoryResult(it, WrappedHistorySource.DEVICE, fellBackToDevice = configured != null)
+                    },
+                )
+            }
+        }.flowOn(Dispatchers.Default)
+}
+
+private fun WrappedBounds.cacheKey() = "$from|$until"
