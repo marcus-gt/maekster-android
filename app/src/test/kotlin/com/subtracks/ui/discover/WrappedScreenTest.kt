@@ -21,6 +21,7 @@ import com.subtracks.data.wrapped.WrappedPeriod
 import com.subtracks.data.wrapped.WrappedPlay
 import com.subtracks.data.wrapped.WrappedPlaysChart
 import com.subtracks.data.wrapped.aggregateWrapped
+import com.subtracks.data.wrapped.wrappedArtistTimeline
 import com.subtracks.ui.theme.MaeksterTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -116,7 +117,7 @@ class WrappedScreenTest {
         val plays =
             List(100) { index ->
                 WrappedPlay(
-                    playedAt = today.atTime(index % 24, 0).toEpochSecond(ZoneOffset.UTC),
+                    playedAt = today.minusDays((index % 12).toLong()).atTime(index % 24, 0).toEpochSecond(ZoneOffset.UTC),
                     trackId = "track-${index % 10}",
                     title = listOf("Peace Piece", "Blue in Green", "Waltz for Debby")[index % 3],
                     artistName = listOf("Bill Evans", "Miles Davis", "Chet Baker")[index % 3],
@@ -131,7 +132,15 @@ class WrappedScreenTest {
         val recap = aggregateWrapped(plays, month, today, ZoneOffset.UTC)
         val clock = List(7) { day -> List(24) { hour -> (day + hour) % 12 } }
         val chart = WrappedPlaysChart(1, List(31) { if (it == 11) 100 else 0 }, List(31) { if (it == 11) 50 else 0 })
-        val content = WrappedContent(recap, WrappedHistorySource.LISTENBRAINZ_CACHE, false, clock, playsChart = chart)
+        val content =
+            WrappedContent(
+                recap,
+                WrappedHistorySource.LISTENBRAINZ_CACHE,
+                false,
+                clock,
+                playsChart = chart,
+                artistTimeline = wrappedArtistTimeline(month, plays, ZoneOffset.UTC),
+            )
         rule.setContent {
             MaeksterTheme {
                 Surface {
@@ -152,6 +161,10 @@ class WrappedScreenTest {
         rule.onNodeWithText("+100% vs. 2025").assertIsDisplayed()
         rule.onNodeWithText("2025 · 50 plays").assertExists()
         rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_plays.png")
+        rule.onNodeWithTag("wrappedInsights").performTouchInput { swipeLeft() }
+        rule.onNodeWithText("Top Artists Over Time").assertIsDisplayed()
+        rule.onNodeWithText("Bill Evans led the way").assertIsDisplayed()
+        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_artists_over_time.png")
         rule.onNodeWithTag("wrappedInsights").performTouchInput { swipeLeft() }
         rule.onNodeWithText("Most plays on Monday", substring = true).assertIsDisplayed()
         rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_clock.png")

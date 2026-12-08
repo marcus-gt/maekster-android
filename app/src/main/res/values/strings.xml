@@ -444,6 +444,11 @@
     <string name="wrapped_plays_change">%1$s vs. %2$d</string>
     <string name="wrapped_plays_no_previous">%1$s, none in %2$d</string>
     <string name="wrapped_plays_legend">%1$d · %2$s</string>
+    <string name="wrapped_artist_timeline">Top Artists Over Time</string>
+    <string name="wrapped_artist_timeline_leader">%1$s led the way</string>
+    <string name="wrapped_artist_timeline_rank">#%1$d</string>
+    <string name="wrapped_artist_timeline_rank_at">%1$s, rank %2$d</string>
+    <string name="wrapped_artist_timeline_unranked">Outside the top ten in each interval</string>
     <string name="wrapped_listening_clock">Listening clock</string>
     <string name="wrapped_peak_hour">Most plays on %1$s around %2$s</string>
     <string name="wrapped_top_artists">Top artists</string>

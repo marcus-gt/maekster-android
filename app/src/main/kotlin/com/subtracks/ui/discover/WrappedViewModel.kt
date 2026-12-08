@@ -7,6 +7,7 @@ import com.subtracks.data.db.LibraryDao
 import com.subtracks.data.model.CoverArtRef
 import com.subtracks.data.repo.MusicFolderRepository
 import com.subtracks.data.repo.SourceRepository
+import com.subtracks.data.wrapped.WrappedArtistTimeline
 import com.subtracks.data.wrapped.WrappedHistory
 import com.subtracks.data.wrapped.WrappedHistoryResult
 import com.subtracks.data.wrapped.WrappedHistorySource
@@ -15,6 +16,7 @@ import com.subtracks.data.wrapped.WrappedPlaysChart
 import com.subtracks.data.wrapped.WrappedRecap
 import com.subtracks.data.wrapped.aggregateWrapped
 import com.subtracks.data.wrapped.previousYear
+import com.subtracks.data.wrapped.wrappedArtistTimeline
 import com.subtracks.data.wrapped.wrappedPlaysChart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -47,6 +49,7 @@ internal data class WrappedContent(
     val tracks: Map<String, CoverArtRef?> = emptyMap(),
     val albums: Map<String, CoverArtRef?> = emptyMap(),
     val playsChart: WrappedPlaysChart? = null,
+    val artistTimeline: WrappedArtistTimeline? = null,
 )
 
 internal data class WrappedUiState(
@@ -157,6 +160,7 @@ internal class WrappedViewModel(
                                         artists,
                                         tracks,
                                         albums,
+                                        artistTimeline = wrappedArtistTimeline(period, current.plays, zone),
                                     ),
                             )
                     }.combine(priorHistory(sourceId, period, now, refresh)) { (current, state), previous ->
