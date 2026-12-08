@@ -29,7 +29,6 @@ internal class ListenBrainzHistoryStore(
         account: ListenBrainzHistoryAccount,
         bounds: WrappedBounds,
         cachePeriod: String,
-        coveredUntil: Long,
         finalized: Boolean,
         refresh: Boolean,
         canFetch: Boolean,
@@ -42,7 +41,7 @@ internal class ListenBrainzHistoryStore(
                 val file = cacheFile(account, cachePeriod)
                 val cached = read(file)
                 if (finalized && !refresh && cached?.finalized == true) {
-                    return@withLock HistorySnapshot(cached.listens, cached = true)
+                    return@withLock cached.within(bounds)
                 }
 
                 val year by lazy { enclosingYear?.let { read(cacheFile(account, it)) } }
@@ -72,7 +71,7 @@ internal class ListenBrainzHistoryStore(
                         listOfNotNull(cached, year)
                             .filter { it.overlaps(bounds) }
                             .maxByOrNull { it.coverageFor(bounds) }
-                    if (periodSnapshot != null && periodSnapshot.coverageFor(bounds) >= coveredUntil) {
+                    if (periodSnapshot != null && periodSnapshot.coverageFor(bounds) >= bounds.until) {
                         return@withLock periodSnapshot.within(bounds)
                     }
                     val allTime = allTimeFallback?.let { read(cacheFile(account, it)) }
@@ -80,9 +79,9 @@ internal class ListenBrainzHistoryStore(
                         listOfNotNull(periodSnapshot, allTime)
                             .filter { it.overlaps(bounds) }
                             .maxByOrNull { it.coverageFor(bounds) }
-                    val missingFrom = best?.coveredUntil ?: if (best == null) bounds.from else coveredUntil
+                    val missingFrom = best?.coveredUntil ?: if (best == null) bounds.from else bounds.until
                     val recentMonths =
-                        if (missingFrom < coveredUntil) {
+                        if (missingFrom < bounds.until) {
                             cachedMonths(account, bounds.copy(from = missingFrom), monthFallbacks)
                         } else {
                             null
@@ -94,7 +93,7 @@ internal class ListenBrainzHistoryStore(
                         else -> HistorySnapshot(mergeListens(recentMonths.listens, broad.listens), cached = true)
                     }
                 }
-                save(file, fetched, finalized, coveredUntil)
+                save(file, fetched, finalized, bounds.until)
                 HistorySnapshot(fetched, cached = false)
             }
         }

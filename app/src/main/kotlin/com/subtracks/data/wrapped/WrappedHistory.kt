@@ -52,12 +52,11 @@ class WrappedHistory internal constructor(
                 }
             val coveredUntil = minOf(bounds.until, now.epochSecond + 1)
             val snapshot =
-                configured?.let {
+                configured?.takeIf { bounds.from < coveredUntil }?.let {
                     history.load(
                         account = it,
-                        bounds = bounds,
+                        bounds = bounds.copy(until = coveredUntil),
                         cachePeriod = key,
-                        coveredUntil = coveredUntil,
                         finalized = bounds.until < todayStart - 2 * 86_400,
                         refresh = refresh,
                         canFetch = canFetch(),
