@@ -605,6 +605,20 @@ fun appModule(
             moodsAvailable = { id -> get<AudioMuseConfiguration>().observe(id).map { it.available } },
         )
     }
+    viewModel {
+        val sources = get<SourceRepository>()
+        com.subtracks.ui.discover.WrappedViewModel(
+            savedState = get(),
+            sources = sources,
+            history = get(),
+            library = get<SubtracksDatabase>().libraryDao(),
+            folders = get(),
+            online =
+                combine(sources.offline, networkAvailable(context.applicationContext)) { offline, connected ->
+                    !offline && connected
+                },
+        )
+    }
     viewModel { PinMenuViewModel(get()) }
     viewModel { RootViewModel(get()) }
     viewModel {

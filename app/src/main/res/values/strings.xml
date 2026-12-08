@@ -422,6 +422,45 @@
     <string name="widget_nothing_playing">Nothing playing</string>
     <string name="widget_nothing_playing_hint">Open maekster to pick some music</string>
     <string name="discover_title">Discover</string>
+    <string name="wrapped_title">Wrapped</string>
+    <string name="wrapped_discover_description">Your listening recap</string>
+    <string name="wrapped_all_time">All Time</string>
+    <string name="wrapped_full_year">Full year</string>
+    <string name="wrapped_refresh">Refresh listening recap</string>
+    <string name="wrapped_retry">Try again</string>
+    <string name="wrapped_loading">Loading listening history…</string>
+    <string name="wrapped_failed">Couldn’t load the listening recap.</string>
+    <string name="wrapped_empty">No plays for this period.</string>
+    <string name="wrapped_source_listenbrainz">From your ListenBrainz history</string>
+    <string name="wrapped_source_cached">From saved ListenBrainz history</string>
+    <string name="wrapped_source_device">From plays recorded on this device</string>
+    <string name="wrapped_source_fallback">ListenBrainz is unavailable. Showing plays from this device.</string>
+    <string name="wrapped_minutes">%1$,d min</string>
+    <string name="wrapped_total_minutes">%1$,d</string>
+    <string name="wrapped_minutes_listened">Minutes listened</string>
+    <string name="wrapped_summary_counts">%1$s · %2$s · %3$s</string>
+    <string name="wrapped_top_genre">Top genre · %1$s</string>
+    <string name="wrapped_listening_clock">Listening clock</string>
+    <string name="wrapped_peak_hour">Most plays on %1$s around %2$s</string>
+    <string name="wrapped_top_artists">Top artists</string>
+    <string name="wrapped_top_tracks">Top tracks</string>
+    <string name="wrapped_top_albums">Top albums</string>
+    <plurals name="wrapped_plays">
+        <item quantity="one">%1$,d play</item>
+        <item quantity="other">%1$,d plays</item>
+    </plurals>
+    <plurals name="wrapped_artists">
+        <item quantity="one">%1$,d artist</item>
+        <item quantity="other">%1$,d artists</item>
+    </plurals>
+    <plurals name="wrapped_albums">
+        <item quantity="one">%1$,d album</item>
+        <item quantity="other">%1$,d albums</item>
+    </plurals>
+    <plurals name="wrapped_streak">
+        <item quantity="one">%1$,d day streak</item>
+        <item quantity="other">%1$,d day streak</item>
+    </plurals>
     <string name="settings_discover_sections">Discover sections</string>
     <string name="home_section_artist_picks">Artist picks</string>
     <string name="autoplay_similar">Autoplay similar</string>

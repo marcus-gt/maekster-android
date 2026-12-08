@@ -60,6 +60,7 @@ fun DiscoverRoute(
     onOpenSettings: () -> Unit,
     viewModel: DiscoverViewModel = koinViewModel(),
     freshViewModel: FreshReleasesViewModel = koinViewModel(),
+    onOpenWrapped: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
@@ -81,6 +82,7 @@ fun DiscoverRoute(
         startingMood = startingMood,
         onMood = viewModel::moodRadio,
         songPathContent = songPath,
+        onOpenWrapped = onOpenWrapped,
     )
 }
 
@@ -104,6 +106,7 @@ fun DiscoverScreen(
     startingMood: RadioMood? = null,
     onMood: (RadioMood) -> Unit = {},
     songPathContent: (@Composable () -> Unit)? = null,
+    onOpenWrapped: (() -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text(stringResource(R.string.discover_title)) }, actions = { SettingsAction(false, onOpenSettings) })
@@ -112,6 +115,26 @@ fun DiscoverScreen(
             contentPadding = PaddingValues(vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
+            if (onOpenWrapped != null) {
+                item(key = "wrapped") {
+                    Card(
+                        onClick = onOpenWrapped,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Icon(Icons.Rounded.Headphones, contentDescription = null)
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.wrapped_title), style = MaterialTheme.typography.titleLarge)
+                                Text(stringResource(R.string.wrapped_discover_description), style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
             for (section in layout.visible) {
                 when (section) {
                     DiscoverShelf.FreshReleases -> {

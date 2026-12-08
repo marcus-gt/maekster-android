@@ -1,0 +1,152 @@
+package com.subtracks.ui.discover
+
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.subtracks.data.wrapped.WrappedHistorySource
+import com.subtracks.data.wrapped.WrappedPeriod
+import com.subtracks.data.wrapped.WrappedPlay
+import com.subtracks.data.wrapped.aggregateWrapped
+import com.subtracks.ui.theme.MaeksterTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneOffset
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "en-rUS-w411dp-h891dp-xhdpi")
+class WrappedScreenTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val today = LocalDate.of(2026, 5, 12)
+    private val month = WrappedPeriod.Month(YearMonth.from(today))
+
+    @Test fun discoverEntryWorksOffline() {
+        var opened = false
+        rule.setContent {
+            MaeksterTheme {
+                DiscoverScreen(
+                    state = DiscoverState(offline = true),
+                    busy = false,
+                    onShuffle = {},
+                    onStation = {},
+                    onOpenSettings = {},
+                    onOpenWrapped = { opened = true },
+                )
+            }
+        }
+        rule.onNodeWithText("Wrapped").performClick()
+        rule.runOnIdle { assertEquals(true, opened) }
+    }
+
+    @Test fun periodControlsAndRefreshRemainAvailableForEmptyHistory() {
+        var selected by mutableStateOf<WrappedPeriod>(month)
+        var refreshes = 0
+        rule.setContent {
+            MaeksterTheme {
+                WrappedScreen(
+                    WrappedUiState(selected, loading = false),
+                    today,
+                    onBack = {},
+                    onPeriod = { selected = it },
+                    onRefresh = { refreshes++ },
+                )
+            }
+        }
+
+        rule.onNodeWithText("No plays for this period.").assertExists()
+        rule.onNodeWithText("Jun").assertDoesNotExist()
+        rule.onNodeWithText("Full year").performClick()
+        rule.runOnIdle { assertEquals(WrappedPeriod.Year(2026), selected) }
+        rule.onNodeWithText("2026").performClick()
+        rule.onNodeWithText("All Time").performClick()
+        rule.onNodeWithText("Full year").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Refresh listening recap").performClick()
+        rule.runOnIdle {
+            assertEquals(WrappedPeriod.AllTime, selected)
+            assertEquals(1, refreshes)
+        }
+    }
+
+    @Test fun sourceCaptionTracksHistoryOrigin() {
+        var source by mutableStateOf(WrappedHistorySource.LISTENBRAINZ)
+        var fallback by mutableStateOf(false)
+        val recap = aggregateWrapped(emptyList(), month, today, ZoneOffset.UTC)
+        rule.setContent {
+            MaeksterTheme {
+                WrappedScreen(
+                    WrappedUiState(month, loading = false, content = WrappedContent(recap, source, fallback, List(7) { List(24) { 0 } })),
+                    today,
+                    onBack = {},
+                    onPeriod = {},
+                    onRefresh = {},
+                )
+            }
+        }
+        rule.onNodeWithText("From your ListenBrainz history").assertExists()
+        rule.runOnIdle { source = WrappedHistorySource.LISTENBRAINZ_CACHE }
+        rule.onNodeWithText("From saved ListenBrainz history").assertExists()
+        rule.runOnIdle { source = WrappedHistorySource.DEVICE }
+        rule.onNodeWithText("From plays recorded on this device").assertExists()
+        rule.runOnIdle { fallback = true }
+        rule.onNodeWithText("ListenBrainz is unavailable. Showing plays from this device.").assertExists()
+    }
+
+    @Test fun recapScreenshot() {
+        val plays =
+            List(100) { index ->
+                WrappedPlay(
+                    playedAt = today.atTime(index % 24, 0).toEpochSecond(ZoneOffset.UTC),
+                    trackId = "track-${index % 10}",
+                    title = listOf("Peace Piece", "Blue in Green", "Waltz for Debby")[index % 3],
+                    artistName = listOf("Bill Evans", "Miles Davis", "Chet Baker")[index % 3],
+                    artistId = "artist-${index % 3}",
+                    albumId = "album-${index % 5}",
+                    albumTitle = listOf("Everybody Digs Bill Evans", "Kind of Blue", "Chet")[index % 3],
+                    genre = "Jazz",
+                    listenedMs = 240_000,
+                    trackDurationMs = 240_000,
+                )
+            }
+        val recap = aggregateWrapped(plays, month, today, ZoneOffset.UTC)
+        val clock = List(7) { day -> List(24) { hour -> (day + hour) % 12 } }
+        val content = WrappedContent(recap, WrappedHistorySource.LISTENBRAINZ_CACHE, false, clock)
+        rule.setContent {
+            MaeksterTheme {
+                Surface {
+                    WrappedScreen(
+                        WrappedUiState(month, loading = false, content = content),
+                        today,
+                        onBack = {},
+                        onPeriod = {},
+                        onRefresh = {},
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("400").assertExists()
+        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_recap.png")
+        rule.onNodeWithTag("wrappedInsights").performTouchInput { swipeLeft() }
+        rule.onNodeWithText("Most plays on Monday", substring = true).assertIsDisplayed()
+        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_clock.png")
+    }
+}

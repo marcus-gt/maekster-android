@@ -164,6 +164,7 @@ private object Routes {
     // Not under library/, which LIBRARY_LIST would match.
     const val FAVORITES = "favorites"
     const val COLLECTION = "collection/{kind}/{name}?mode={mode}&style={style}"
+    const val WRAPPED = "wrapped"
     const val SETTINGS = "settings"
     const val SETTINGS_PAGE = "settings/{page}"
     const val DOWNLOADS = "downloads"
@@ -507,8 +508,14 @@ private fun MainNavigation() {
                     ) {
                         navigation(startDestination = TopLevelTab.Discover.root, route = TopLevelTab.Discover.graph) {
                             composable(TopLevelTab.Discover.root) {
+                                com.subtracks.ui.discover.DiscoverRoute(
+                                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                                    onOpenWrapped = { navController.navigate(Routes.WRAPPED) { launchSingleTop = true } },
+                                )
+                            }
+                            composable(Routes.WRAPPED) {
                                 com.subtracks.ui.discover
-                                    .DiscoverRoute(onOpenSettings = { navController.navigate(Routes.SETTINGS) })
+                                    .WrappedRoute(onBack = { navController.popBackStack() })
                             }
                         }
                         navigation(startDestination = Routes.HOME, route = TopLevelTab.Home.graph) {
