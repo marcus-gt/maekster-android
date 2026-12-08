@@ -285,7 +285,8 @@ private fun WrappedInsights(
     content: WrappedContent,
     period: WrappedPeriod,
 ) {
-    val pager = rememberPagerState { 2 }
+    val playsChart = content.playsChart
+    val pager = rememberPagerState { if (playsChart == null) 2 else 3 }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HorizontalPager(
             state = pager,
@@ -296,6 +297,7 @@ private fun WrappedInsights(
         ) { page ->
             when (page) {
                 0 -> WrappedSummary(content.recap, period)
+                1 -> if (playsChart != null) WrappedPlaysCard(playsChart, period) else ListeningClock(content.listeningClock)
                 else -> ListeningClock(content.listeningClock)
             }
         }

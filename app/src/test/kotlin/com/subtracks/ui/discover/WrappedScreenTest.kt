@@ -19,6 +19,7 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.subtracks.data.wrapped.WrappedHistorySource
 import com.subtracks.data.wrapped.WrappedPeriod
 import com.subtracks.data.wrapped.WrappedPlay
+import com.subtracks.data.wrapped.WrappedPlaysChart
 import com.subtracks.data.wrapped.aggregateWrapped
 import com.subtracks.ui.theme.MaeksterTheme
 import org.junit.Assert.assertEquals
@@ -129,7 +130,8 @@ class WrappedScreenTest {
             }
         val recap = aggregateWrapped(plays, month, today, ZoneOffset.UTC)
         val clock = List(7) { day -> List(24) { hour -> (day + hour) % 12 } }
-        val content = WrappedContent(recap, WrappedHistorySource.LISTENBRAINZ_CACHE, false, clock)
+        val chart = WrappedPlaysChart(1, List(31) { if (it == 11) 100 else 0 }, List(31) { if (it == 11) 50 else 0 })
+        val content = WrappedContent(recap, WrappedHistorySource.LISTENBRAINZ_CACHE, false, clock, playsChart = chart)
         rule.setContent {
             MaeksterTheme {
                 Surface {
@@ -145,6 +147,11 @@ class WrappedScreenTest {
         }
         rule.onNodeWithText("400").assertExists()
         rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_recap.png")
+        rule.onNodeWithTag("wrappedInsights").performTouchInput { swipeLeft() }
+        rule.onNodeWithText("Plays").assertIsDisplayed()
+        rule.onNodeWithText("+100% vs. 2025").assertIsDisplayed()
+        rule.onNodeWithText("2025 · 50 plays").assertExists()
+        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_plays.png")
         rule.onNodeWithTag("wrappedInsights").performTouchInput { swipeLeft() }
         rule.onNodeWithText("Most plays on Monday", substring = true).assertIsDisplayed()
         rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_clock.png")

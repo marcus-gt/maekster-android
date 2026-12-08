@@ -440,6 +440,10 @@
     <string name="wrapped_minutes_listened">Minutes listened</string>
     <string name="wrapped_summary_counts">%1$s · %2$s · %3$s</string>
     <string name="wrapped_top_genre">Top genre · %1$s</string>
+    <string name="wrapped_plays_chart">Plays</string>
+    <string name="wrapped_plays_change">%1$s vs. %2$d</string>
+    <string name="wrapped_plays_no_previous">%1$s, none in %2$d</string>
+    <string name="wrapped_plays_legend">%1$d · %2$s</string>
     <string name="wrapped_listening_clock">Listening clock</string>
     <string name="wrapped_peak_hour">Most plays on %1$s around %2$s</string>
     <string name="wrapped_top_artists">Top artists</string>

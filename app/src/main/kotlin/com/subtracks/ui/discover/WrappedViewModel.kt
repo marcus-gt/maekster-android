@@ -8,10 +8,14 @@ import com.subtracks.data.model.CoverArtRef
 import com.subtracks.data.repo.MusicFolderRepository
 import com.subtracks.data.repo.SourceRepository
 import com.subtracks.data.wrapped.WrappedHistory
+import com.subtracks.data.wrapped.WrappedHistoryResult
 import com.subtracks.data.wrapped.WrappedHistorySource
 import com.subtracks.data.wrapped.WrappedPeriod
+import com.subtracks.data.wrapped.WrappedPlaysChart
 import com.subtracks.data.wrapped.WrappedRecap
 import com.subtracks.data.wrapped.aggregateWrapped
+import com.subtracks.data.wrapped.previousYear
+import com.subtracks.data.wrapped.wrappedPlaysChart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -42,6 +46,7 @@ internal data class WrappedContent(
     val artists: Map<String, CoverArtRef?> = emptyMap(),
     val tracks: Map<String, CoverArtRef?> = emptyMap(),
     val albums: Map<String, CoverArtRef?> = emptyMap(),
+    val playsChart: WrappedPlaysChart? = null,
 )
 
 internal data class WrappedUiState(
@@ -113,49 +118,65 @@ internal class WrappedViewModel(
             emit(WrappedUiState(period, refreshing = refresh))
             val now = Instant.now()
             emitAll(
-                history.plays(sourceId, period, now, zone, refresh).map { history ->
-                    val recap = aggregateWrapped(history.plays, period, now.atZone(zone).toLocalDate(), zone)
-                    val listeningClock = Array(7) { IntArray(24) }
-                    for (play in history.plays) {
-                        val time = Instant.ofEpochSecond(play.playedAt).atZone(zone)
-                        listeningClock[time.dayOfWeek.value - 1][time.hour]++
-                    }
-                    val albums = recap.topAlbums.associate { it.id to albumArt(sourceId, it.id) }
-                    val tracks =
-                        recap.topTracks.associate { rank ->
-                            rank.id to
-                                library.songOnce(sourceId, rank.id)?.albumId?.let { id ->
-                                    if (id in albums) albums[id] else albumArt(sourceId, id)
-                                }
+                history
+                    .plays(sourceId, period, now, zone, refresh)
+                    .map { current ->
+                        val recap = aggregateWrapped(current.plays, period, now.atZone(zone).toLocalDate(), zone)
+                        val listeningClock = Array(7) { IntArray(24) }
+                        for (play in current.plays) {
+                            val time = Instant.ofEpochSecond(play.playedAt).atZone(zone)
+                            listeningClock[time.dayOfWeek.value - 1][time.hour]++
                         }
-                    val artists =
-                        recap.topArtists.associate { rank ->
-                            val artist = library.artistOnce(sourceId, rank.id)
-                            rank.id to
-                                artist?.takeIf { sources.activeSource.value == sourceId }?.let {
-                                    sources.artistImage(it.id, it.artistImageUrl)
-                                        ?: sources.coverArt(it.coverArt ?: it.coverArts.firstOrNull(), thumbnail = true)
-                                }
-                        }
-                    WrappedUiState(
-                        period,
-                        loading = false,
-                        content =
-                            WrappedContent(
-                                recap,
-                                history.source,
-                                history.fellBackToDevice,
-                                listeningClock.map { it.toList() },
-                                artists,
-                                tracks,
-                                albums,
-                            ),
-                    )
-                },
+                        val albums = recap.topAlbums.associate { it.id to albumArt(sourceId, it.id) }
+                        val tracks =
+                            recap.topTracks.associate { rank ->
+                                rank.id to
+                                    library.songOnce(sourceId, rank.id)?.albumId?.let { id ->
+                                        if (id in albums) albums[id] else albumArt(sourceId, id)
+                                    }
+                            }
+                        val artists =
+                            recap.topArtists.associate { rank ->
+                                val artist = library.artistOnce(sourceId, rank.id)
+                                rank.id to
+                                    artist?.takeIf { sources.activeSource.value == sourceId }?.let {
+                                        sources.artistImage(it.id, it.artistImageUrl)
+                                            ?: sources.coverArt(it.coverArt ?: it.coverArts.firstOrNull(), thumbnail = true)
+                                    }
+                            }
+                        current to
+                            WrappedUiState(
+                                period,
+                                loading = false,
+                                content =
+                                    WrappedContent(
+                                        recap,
+                                        current.source,
+                                        current.fellBackToDevice,
+                                        listeningClock.map { it.toList() },
+                                        artists,
+                                        tracks,
+                                        albums,
+                                    ),
+                            )
+                    }.combine(priorHistory(sourceId, period, now, refresh)) { (current, state), previous ->
+                        state.copy(content = state.content?.copy(playsChart = wrappedPlaysChart(period, current, previous, zone)))
+                    },
             )
         }.catch {
             emit(WrappedUiState(period, loading = false, failed = true))
         }.flowOn(Dispatchers.Default)
+
+    private fun priorHistory(
+        sourceId: Long,
+        period: WrappedPeriod,
+        now: Instant,
+        refresh: Boolean,
+    ): Flow<WrappedHistoryResult?> =
+        flow<WrappedHistoryResult?> {
+            emit(null)
+            period.previousYear()?.let { emitAll(history.plays(sourceId, it, now, zone, refresh)) }
+        }.catch { emit(null) }
 
     private suspend fun albumArt(
         sourceId: Long,
