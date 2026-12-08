@@ -66,7 +66,7 @@ class WrappedHistoryTest {
                         else -> listOf(listen(bounds.from, "edge"), listen(bounds.from - 1, "outside"))
                     }
                 }
-            val result = history.plays(7, period, today, zone).first()
+            val result = history.plays(7, period, today.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ, result.source)
             assertEquals(listOf("newer", "edge"), result.plays.map { it.trackId })
             assertEquals(listOf(bounds.until, bounds.until - 1), cursors)
@@ -79,16 +79,16 @@ class WrappedHistoryTest {
                 history(account) { _, before ->
                     if (before == bounds.until) listOf(listen(bounds.from, "remote")) else emptyList()
                 }
-            assertEquals(WrappedHistorySource.LISTENBRAINZ, online.plays(7, period, today, zone).first().source)
+            assertEquals(WrappedHistorySource.LISTENBRAINZ, online.plays(7, period, today.atHour(12), zone).first().source)
 
             val offline = history(account) { _, _ -> offline() }
-            val cached = offline.plays(7, period, today, zone).first()
+            val cached = offline.plays(7, period, today.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, cached.source)
             assertEquals(listOf("remote"), cached.plays.map { it.trackId })
             assertFalse(cached.fellBackToDevice)
 
             for (other in listOf(account.copy(username = "other"), account.copy(root = "https://other.example"))) {
-                val cold = history(other) { _, _ -> offline() }.plays(7, period, today, zone).first()
+                val cold = history(other) { _, _ -> offline() }.plays(7, period, today.atHour(12), zone).first()
                 assertEquals(WrappedHistorySource.DEVICE, cold.source)
                 assertEquals(listOf(devicePlay), cold.plays)
                 assertTrue(cold.fellBackToDevice)
@@ -99,15 +99,15 @@ class WrappedHistoryTest {
     fun offlineModeSkipsNetworkAndUsesCacheOrDeviceEvenOnRefresh() =
         runBlocking {
             val cacheOnly = history(account, canFetch = false) { _, _ -> error("Unexpected network request") }
-            val cold = cacheOnly.plays(7, period, today, zone, refresh = true).first()
+            val cold = cacheOnly.plays(7, period, today.atHour(12), zone, refresh = true).first()
             assertEquals(WrappedHistoryResult(listOf(devicePlay), WrappedHistorySource.DEVICE, fellBackToDevice = true), cold)
 
             val online =
                 history(account) { _, before ->
                     if (before == bounds.until) listOf(listen(bounds.from, "remote")) else emptyList()
                 }
-            val live = online.plays(7, period, today, zone).first()
-            val warm = cacheOnly.plays(7, period, today, zone, refresh = true).first()
+            val live = online.plays(7, period, today.atHour(12), zone).first()
+            val warm = cacheOnly.plays(7, period, today.atHour(12), zone, refresh = true).first()
             assertEquals(live.copy(source = WrappedHistorySource.LISTENBRAINZ_CACHE), warm)
         }
 
@@ -122,7 +122,7 @@ class WrappedHistoryTest {
                 history(account) { _, before ->
                     if (before == bounds.until) listOf(newest, older) else emptyList()
                 }
-            original.plays(7, period, today, zone).first()
+            original.plays(7, period, today.atHour(12), zone).first()
 
             val cursors = mutableListOf<Long>()
             val updated =
@@ -135,16 +135,16 @@ class WrappedHistoryTest {
                     }
                 }
 
-            val current = updated.plays(7, period, today, zone).first()
+            val current = updated.plays(7, period, today.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ, current.source)
             assertEquals(listOf("new listen", "newest cached", "older"), current.plays.map { it.trackId })
             assertEquals(listOf(bounds.until), cursors)
 
-            val cached = history(account) { _, _ -> offline() }.plays(7, period, today, zone).first()
+            val cached = history(account) { _, _ -> offline() }.plays(7, period, today.atHour(12), zone).first()
             assertEquals(current.copy(source = WrappedHistorySource.LISTENBRAINZ_CACHE), cached)
 
             cursors.clear()
-            val refreshed = updated.plays(7, period, today, zone, refresh = true).first()
+            val refreshed = updated.plays(7, period, today.atHour(12), zone, refresh = true).first()
             assertEquals(listOf("new listen", "newest cached", "late import", "older"), refreshed.plays.map { it.trackId })
             assertEquals(listOf(bounds.until, newest.listenedAt), cursors)
         }
@@ -156,17 +156,17 @@ class WrappedHistoryTest {
                 history(account) { _, before ->
                     if (before == bounds.until) listOf(listen(bounds.from, "cached")) else emptyList()
                 }
-            assertEquals(WrappedHistorySource.LISTENBRAINZ, online.plays(7, period, today, zone).first().source)
+            assertEquals(WrappedHistorySource.LISTENBRAINZ, online.plays(7, period, today.atHour(12), zone).first().source)
 
             val partial =
                 history(account) { _, before ->
                     if (before == bounds.until) listOf(listen(bounds.from + 1, "partial")) else offline()
                 }
-            val result = partial.plays(7, period, today, zone, refresh = true).first()
+            val result = partial.plays(7, period, today.atHour(12), zone, refresh = true).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, result.source)
             assertEquals(listOf("cached"), result.plays.map { it.trackId })
 
-            val offline = history(account) { _, _ -> offline() }.plays(7, period, today, zone).first()
+            val offline = history(account) { _, _ -> offline() }.plays(7, period, today.atHour(12), zone).first()
             assertEquals(result, offline)
         }
 
@@ -177,10 +177,10 @@ class WrappedHistoryTest {
                 history(account) { _, before ->
                     if (before == bounds.until) listOf(listen(bounds.from, "original")) else emptyList()
                 }
-            assertEquals(WrappedHistorySource.LISTENBRAINZ, original.plays(7, period, today, zone).first().source)
+            assertEquals(WrappedHistorySource.LISTENBRAINZ, original.plays(7, period, today.atHour(12), zone).first().source)
 
             val afterGrace = today.plusMonths(1)
-            val offline = history(account) { _, _ -> offline() }.plays(7, period, afterGrace, zone).first()
+            val offline = history(account) { _, _ -> offline() }.plays(7, period, afterGrace.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, offline.source)
             assertEquals(listOf("original"), offline.plays.map { it.trackId })
 
@@ -188,14 +188,14 @@ class WrappedHistoryTest {
                 history(account) { _, before ->
                     if (before == bounds.until) listOf(listen(bounds.until - 1, "late")) else emptyList()
                 }
-            val fresh = updated.plays(7, period, afterGrace, zone).first()
+            val fresh = updated.plays(7, period, afterGrace.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ, fresh.source)
             assertEquals(listOf("late"), fresh.plays.map { it.trackId })
 
             val finalized = history(account) { _, _ -> error("Unexpected finalized history refresh") }
             assertEquals(
                 fresh.copy(source = WrappedHistorySource.LISTENBRAINZ_CACHE),
-                finalized.plays(7, period, afterGrace, zone).first(),
+                finalized.plays(7, period, afterGrace.atHour(12), zone).first(),
             )
         }
 
@@ -212,10 +212,10 @@ class WrappedHistoryTest {
                         emptyList()
                     }
                 }
-            assertEquals(WrappedHistorySource.LISTENBRAINZ, online.plays(7, year, today, zone).first().source)
+            assertEquals(WrappedHistorySource.LISTENBRAINZ, online.plays(7, year, today.atHour(12), zone).first().source)
 
             val offline = history(account) { _, _ -> offline() }
-            val result = offline.plays(7, period, today, zone).first()
+            val result = offline.plays(7, period, today.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, result.source)
             assertEquals(listOf("in month"), result.plays.map { it.trackId })
         }
@@ -228,7 +228,7 @@ class WrappedHistoryTest {
                 history(account) { _, before ->
                     if (before == bounds.until) listOf(listen(bounds.from, "early")) else emptyList()
                 }
-            online.plays(7, period, today, zone).first()
+            online.plays(7, period, today.atHour(12), zone).first()
 
             val later = today.plusDays(7)
             val refreshed =
@@ -239,9 +239,9 @@ class WrappedHistoryTest {
                         emptyList()
                     }
                 }
-            refreshed.plays(7, year, later, zone).first()
+            refreshed.plays(7, year, later.atHour(12), zone).first()
 
-            val result = history(account) { _, _ -> offline() }.plays(7, period, later, zone).first()
+            val result = history(account) { _, _ -> offline() }.plays(7, period, later.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, result.source)
             assertEquals(listOf("later", "early"), result.plays.map { it.trackId })
         }
@@ -261,7 +261,7 @@ class WrappedHistoryTest {
                         emptyList()
                     }
                 }
-            assertEquals(WrappedHistorySource.LISTENBRAINZ, original.plays(7, closedYear, today, zone).first().source)
+            assertEquals(WrappedHistorySource.LISTENBRAINZ, original.plays(7, closedYear, today.atHour(12), zone).first().source)
 
             var requests = 0
             val refreshable =
@@ -269,12 +269,12 @@ class WrappedHistoryTest {
                     requests++
                     if (before == monthBounds.until) listOf(listen(monthBounds.from, "updated")) else emptyList()
                 }
-            val cached = refreshable.plays(7, closedMonth, today, zone).first()
+            val cached = refreshable.plays(7, closedMonth, today.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, cached.source)
             assertEquals(listOf("cached"), cached.plays.map { it.trackId })
             assertEquals(0, requests)
 
-            val refreshed = refreshable.plays(7, closedMonth, today, zone, refresh = true).first()
+            val refreshed = refreshable.plays(7, closedMonth, today.atHour(12), zone, refresh = true).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ, refreshed.source)
             assertEquals(listOf("updated"), refreshed.plays.map { it.trackId })
         }
@@ -297,13 +297,13 @@ class WrappedHistoryTest {
                         emptyList()
                     }
                 }
-            assertEquals(WrappedHistorySource.LISTENBRAINZ, online.plays(7, all, today, zone).first().source)
+            assertEquals(WrappedHistorySource.LISTENBRAINZ, online.plays(7, all, today.atHour(12), zone).first().source)
 
             val offline = history(account) { _, _ -> offline() }
-            val cachedYear = offline.plays(7, year, today, zone).first()
+            val cachedYear = offline.plays(7, year, today.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, cachedYear.source)
             assertEquals(listOf("in month", "earlier this year"), cachedYear.plays.map { it.trackId })
-            val cachedMonth = offline.plays(7, period, today, zone).first()
+            val cachedMonth = offline.plays(7, period, today.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, cachedMonth.source)
             assertEquals(listOf("in month"), cachedMonth.plays.map { it.trackId })
         }
@@ -320,19 +320,43 @@ class WrappedHistoryTest {
                     if (before > oldListen.listenedAt) listOf(oldListen) else emptyList()
                 }
             for (broad in broadPeriods) {
-                original.plays(7, broad, earlier, zone).first()
+                original.plays(7, broad, earlier.atHour(12), zone).first()
             }
             val monthly =
                 history(account) { _, before ->
                     if (before == bounds.until) listOf(newListen, oldListen) else emptyList()
                 }
-            monthly.plays(7, period, today, zone).first()
+            monthly.plays(7, period, today.atHour(12), zone).first()
 
             val offline = history(account, canFetch = false) { _, _ -> error("Unexpected network request") }
             for (broad in broadPeriods) {
-                val result = offline.plays(7, broad, today, zone).first()
+                val result = offline.plays(7, broad, today.atHour(12), zone).first()
                 assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, result.source)
                 assertEquals(listOf("December", "November"), result.plays.map { it.trackId })
+            }
+        }
+
+    @Test
+    fun newerCachedMonthExtendsBroadSnapshotsFetchedOnTheSameDay() =
+        runBlocking {
+            val broadPeriods = listOf(WrappedPeriod.Year(today.year), WrappedPeriod.AllTime)
+            val morning = today.atHour(8)
+            val afternoon = today.atHour(14)
+            val early = listen(morning.epochSecond, "morning")
+            val late = listen(afternoon.epochSecond, "afternoon")
+            val original = history(account) { _, before -> if (before > early.listenedAt) listOf(early) else emptyList() }
+            for (broad in broadPeriods) {
+                original.plays(7, broad, morning, zone).first()
+            }
+
+            val monthly = history(account) { _, before -> if (before > early.listenedAt) listOf(late, early) else emptyList() }
+            monthly.plays(7, period, afternoon, zone).first()
+
+            val offline = history(account, canFetch = false) { _, _ -> error("Unexpected network request") }
+            for (broad in broadPeriods) {
+                val result = offline.plays(7, broad, afternoon, zone).first()
+                assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, result.source)
+                assertEquals(listOf("afternoon", "morning"), result.plays.map { it.trackId })
             }
         }
 
@@ -349,18 +373,18 @@ class WrappedHistoryTest {
                         else -> error("Unexpected history cursor")
                     }
                 }
-            online.plays(7, previousMonth, today, zone).first()
-            online.plays(7, period, today, zone).first()
+            online.plays(7, previousMonth, today.atHour(12), zone).first()
+            online.plays(7, period, today.atHour(12), zone).first()
 
             val offline = history(account, canFetch = false) { _, _ -> error("Unexpected network request") }
             for (broader in listOf(WrappedPeriod.Year(today.year), WrappedPeriod.AllTime)) {
-                val result = offline.plays(7, broader, today, zone).first()
+                val result = offline.plays(7, broader, today.atHour(12), zone).first()
                 assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, result.source)
                 assertEquals(listOf("later", "earlier"), result.plays.map { it.trackId })
                 assertFalse(result.fellBackToDevice)
             }
 
-            val otherYear = offline.plays(7, WrappedPeriod.Year(today.year - 1), today, zone).first()
+            val otherYear = offline.plays(7, WrappedPeriod.Year(today.year - 1), today.atHour(12), zone).first()
             assertEquals(WrappedHistoryResult(listOf(devicePlay), WrappedHistorySource.DEVICE, fellBackToDevice = true), otherYear)
         }
 
@@ -373,12 +397,12 @@ class WrappedHistoryTest {
                 history(account) { _, before ->
                     if (before == allUntil) listOf(listen(bounds.from, "old remote")) else emptyList()
                 }
-            assertEquals(WrappedHistorySource.LISTENBRAINZ, online.plays(7, all, today, zone).first().source)
+            assertEquals(WrappedHistorySource.LISTENBRAINZ, online.plays(7, all, today.atHour(12), zone).first().source)
 
             val later = today.plusMonths(1)
             val laterMonth = WrappedPeriod.Month(YearMonth.from(later))
             val offline = history(account) { _, _ -> offline() }
-            val result = offline.plays(7, laterMonth, later, zone).first()
+            val result = offline.plays(7, laterMonth, later.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.DEVICE, result.source)
             assertEquals(listOf(devicePlay), result.plays)
             assertTrue(result.fellBackToDevice)
@@ -387,15 +411,18 @@ class WrappedHistoryTest {
     @Test
     fun unconfiguredUsesDeviceAndSuccessfulEmptyHistoryStaysRemote() =
         runBlocking {
-            val unconfigured = history(null) { _, _ -> error("Unexpected network request") }.plays(7, period, today, zone).first()
+            val unconfigured =
+                history(
+                    null,
+                ) { _, _ -> error("Unexpected network request") }.plays(7, period, today.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.DEVICE, unconfigured.source)
             assertEquals(listOf(devicePlay), unconfigured.plays)
             assertFalse(unconfigured.fellBackToDevice)
 
-            val empty = history(account) { _, _ -> emptyList() }.plays(7, period, today, zone).first()
+            val empty = history(account) { _, _ -> emptyList() }.plays(7, period, today.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ, empty.source)
             assertTrue(empty.plays.isEmpty())
-            val cached = history(account) { _, _ -> offline() }.plays(7, period, today, zone).first()
+            val cached = history(account) { _, _ -> offline() }.plays(7, period, today.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, cached.source)
             assertTrue(cached.plays.isEmpty())
         }
@@ -414,6 +441,8 @@ class WrappedHistoryTest {
         device = device,
         canFetch = { canFetch },
     )
+
+    private fun LocalDate.atHour(hour: Int) = atTime(hour, 0).toInstant(zone)
 
     private fun offline(): Nothing = throw ListenBrainzException.Network(IOException("offline"))
 

@@ -35,12 +35,13 @@ class WrappedHistory internal constructor(
     fun plays(
         sourceId: Long,
         period: WrappedPeriod,
-        today: LocalDate,
+        now: Instant,
         zone: ZoneId,
         refresh: Boolean = false,
     ): Flow<WrappedHistoryResult> =
         flow {
             val configured = account()
+            val today = now.atZone(zone).toLocalDate()
             val bounds = period.bounds(today, zone)
             val todayStart = today.atStartOfDay(zone).toEpochSecond()
             val allTimeKey = "all|${zone.id}"
@@ -49,7 +50,7 @@ class WrappedHistory internal constructor(
                 (period as? WrappedPeriod.Month)?.let {
                     WrappedPeriod.Year(it.value.year).bounds(today, zone).cacheKey()
                 }
-            val coveredUntil = minOf(bounds.until, today.plusDays(1).atStartOfDay(zone).toEpochSecond())
+            val coveredUntil = minOf(bounds.until, now.epochSecond + 1)
             val snapshot =
                 configured?.let {
                     history.load(
