@@ -5,6 +5,9 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -29,15 +32,29 @@ internal data class WrappedPreviewState(
     val muted: Boolean,
 )
 
-@androidx.annotation.OptIn(UnstableApi::class)
 internal class WrappedPreviewPlayer(
-    private val context: Context,
-    private val http: OkHttpClient,
+    context: Context,
     private val resolve: (WrappedPreview) -> String?,
+    private val createPlayer: (String, WrappedPreview) -> Player,
 ) {
+    constructor(
+        context: Context,
+        http: OkHttpClient,
+        resolve: (WrappedPreview) -> String?,
+    ) : this(context, resolve, { uri, preview -> buildPreviewPlayer(context, http, uri, preview) })
+
+    private class Voice(
+        val player: Player,
+        var gain: Float = 0f,
+    )
+
+    private val handler = Handler(Looper.getMainLooper())
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var preview: WrappedPreview? = null
-    private var player: ExoPlayer? = null
+    private var incoming: Voice? = null
+    private var outgoing: Voice? = null
+    private var fade: Runnable? = null
+    private var muted = false
     private var abandonFocus: (() -> Unit)? = null
     private var focusGranted = false
     private var focusGeneration = 0L
@@ -47,72 +64,128 @@ internal class WrappedPreviewPlayer(
 
     fun update(state: WrappedPreviewState) {
         playing = state.playing && state.foreground
+        muted = state.muted
         if (preview != state.preview) {
-            releasePlayer()
+            cancelFade()
+            incoming?.let { voice ->
+                if (voice.gain >= (outgoing?.gain ?: 0f)) {
+                    releaseOutgoing()
+                    outgoing = voice
+                } else {
+                    voice.player.release()
+                }
+            }
+            incoming = null
             preview = state.preview
             failed = false
-            if (preview == null) releaseFocus()
         }
         if (!state.foreground) {
-            player?.pause()
+            cancelFade()
+            releaseOutgoing()
+            incoming?.player?.pause()
             releaseFocus()
             interrupted = false
             return
         }
         val track = preview
         if (playing && !interrupted && !failed && track != null) {
-            if (player == null) {
+            if (incoming == null) {
                 val uri = resolve(track)
                 if (uri == null) {
-                    releaseFocus()
+                    failed = true
                 } else if (abandonFocus != null || requestFocus()) {
-                    player = createPlayer(uri, track)
+                    val player = createPlayer(uri, track)
+                    incoming = Voice(player)
+                    player.addListener(previewListener(player))
                 }
             } else if (abandonFocus == null) {
                 requestFocus()
             }
         }
-        player?.volume = if (state.muted) 0f else 0.9f
         applyPlayback()
     }
 
-    private fun createPlayer(
-        uri: String,
-        preview: WrappedPreview,
-    ): ExoPlayer {
-        val mediaSource =
-            DefaultMediaSourceFactory(context).setDataSourceFactory(
-                mediaDataSourceFactory(context, null, OkHttpDataSource.Factory(http).setUserAgent(UserAgent.value)),
-            )
-        return ExoPlayer.Builder(context).setMediaSourceFactory(mediaSource).build().apply {
-            setHandleAudioBecomingNoisy(true)
-            addListener(
-                object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) {
-                        if (player == this@apply) {
-                            failed = true
-                            clearPlayer()
-                        }
-                    }
+    private fun previewListener(player: Player) =
+        object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && incoming?.player == player) applyPlayback()
+            }
 
-                    override fun onPlayWhenReadyChanged(
-                        playWhenReady: Boolean,
-                        reason: Int,
-                    ) {
-                        if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY && player == this@apply) {
-                            interrupted = true
-                            clearPlayer()
-                        }
-                    }
-                },
-            )
-            setMediaItem(MediaItem.fromUri(uri), (preview.durationMs * 0.35).toLong())
-            prepare()
+            override fun onPlayerError(error: PlaybackException) {
+                if (incoming?.player != player && outgoing?.player != player) return
+                cancelFade()
+                if (incoming?.player == player) {
+                    failed = true
+                    incoming = null
+                    player.release()
+                } else if (outgoing?.player == player) {
+                    releaseOutgoing()
+                }
+                applyPlayback()
+            }
+
+            override fun onPlayWhenReadyChanged(
+                playWhenReady: Boolean,
+                reason: Int,
+            ) {
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY &&
+                    (incoming?.player == player || outgoing?.player == player)
+                ) {
+                    interrupted = true
+                    clearPlayers()
+                }
+            }
         }
-    }
 
     private fun applyPlayback() {
-        player?.playWhenReady = playing && focusGranted
+        val active = playing && focusGranted && !interrupted
+        updateVolumes()
+        incoming?.player?.playWhenReady = active
+        outgoing?.player?.playWhenReady = active
+        if (!active) {
+            cancelFade()
+        } else if (fade == null &&
+            (incoming == null || incoming?.player?.playbackState == Player.STATE_READY) &&
+            (outgoing != null || (incoming?.gain ?: 1f) < 1f)
+        ) {
+            startFade()
+        }
+        if (incoming == null && outgoing == null && (preview == null || failed)) releaseFocus()
+    }
+
+    private fun startFade() {
+        val start = SystemClock.uptimeMillis()
+        val incomingGain = incoming?.gain ?: 0f
+        val outgoingGain = outgoing?.gain ?: 0f
+        val tick =
+            object : Runnable {
+                override fun run() {
+                    val fraction = ((SystemClock.uptimeMillis() - start) / FADE_DURATION_MS.toFloat()).coerceAtMost(1f)
+                    incoming?.gain = incomingGain + (1f - incomingGain) * fraction
+                    outgoing?.gain = outgoingGain * (1f - fraction)
+                    updateVolumes()
+                    if (fraction < 1f) {
+                        handler.postDelayed(this, FADE_STEP_MS)
+                    } else {
+                        fade = null
+                        releaseOutgoing()
+                        if (incoming == null) releaseFocus()
+                    }
+                }
+            }
+        fade = tick
+        handler.postDelayed(tick, FADE_STEP_MS)
+    }
+
+    private fun cancelFade() {
+        fade?.let(handler::removeCallbacks)
+        fade = null
+    }
+
+    private fun updateVolumes() {
+        val volume = if (muted) 0f else PREVIEW_VOLUME
+        incoming?.let { it.player.volume = volume * it.gain }
+        outgoing?.let { it.player.volume = volume * it.gain }
     }
 
     @Suppress("DEPRECATION")
@@ -166,18 +239,45 @@ internal class WrappedPreviewPlayer(
         focusGranted = false
     }
 
-    private fun releasePlayer() {
+    private fun releaseOutgoing() {
+        val player = outgoing?.player
+        outgoing = null
         player?.release()
-        player = null
     }
 
-    private fun clearPlayer() {
-        releasePlayer()
+    private fun clearPlayers() {
+        cancelFade()
+        releaseOutgoing()
+        val player = incoming?.player
+        incoming = null
+        player?.release()
         releaseFocus()
     }
 
     fun close() {
-        clearPlayer()
+        clearPlayers()
         preview = null
+    }
+}
+
+private const val PREVIEW_VOLUME = 0.9f
+private const val FADE_DURATION_MS = 1_500L
+private const val FADE_STEP_MS = 25L
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private fun buildPreviewPlayer(
+    context: Context,
+    http: OkHttpClient,
+    uri: String,
+    preview: WrappedPreview,
+): ExoPlayer {
+    val mediaSource =
+        DefaultMediaSourceFactory(context).setDataSourceFactory(
+            mediaDataSourceFactory(context, null, OkHttpDataSource.Factory(http).setUserAgent(UserAgent.value)),
+        )
+    return ExoPlayer.Builder(context).setMediaSourceFactory(mediaSource).build().apply {
+        setHandleAudioBecomingNoisy(true)
+        setMediaItem(MediaItem.fromUri(uri), (preview.durationMs * 0.35).toLong())
+        prepare()
     }
 }
