@@ -33,6 +33,7 @@ internal enum class QueueCollection(
     MoodWorkout(null, "\u0000maekster:collection:mood-radio:workout", R.string.mood_radio_queue_workout, endless = true),
     MoodChill(null, "\u0000maekster:collection:mood-radio:chill", R.string.mood_radio_queue_chill, endless = true),
     MoodFocus(null, "\u0000maekster:collection:mood-radio:focus", R.string.mood_radio_queue_focus, endless = true),
+    WrappedRadio(null, "\u0000maekster:collection:wrapped-radio", R.string.wrapped_radio, endless = true),
     SongPath(null, "\u0000maekster:collection:song-path", R.string.song_path_title, finite = true),
     ;
 

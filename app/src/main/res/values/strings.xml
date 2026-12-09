@@ -432,6 +432,11 @@
     <string name="wrapped_unmute_story">Unmute story</string>
     <string name="wrapped_story_title">%1$s Wrapped</string>
     <string name="wrapped_story_summary">Your %1$d in music</string>
+    <string name="wrapped_radio">Wrapped Radio</string>
+    <string name="wrapped_radio_play">Play Wrapped Radio</string>
+    <string name="wrapped_radio_empty">No playable library tracks for this period.</string>
+    <string name="wrapped_radio_failed">Couldn’t start Wrapped Radio.</string>
+    <string name="wrapped_radio_first_last">Started with %1$s · Ended with %2$s</string>
     <string name="wrapped_share_story">Share Wrapped</string>
     <string name="wrapped_share_heading">Wrapped</string>
     <string name="wrapped_share_top_artist">Top artist</string>

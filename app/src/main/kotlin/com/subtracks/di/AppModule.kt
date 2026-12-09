@@ -619,6 +619,9 @@ fun appModule(
                 },
             moodCache = get(),
             moodFetcher = get(),
+            mixes = get<SubtracksDatabase>().mixDao(),
+            playback = get(),
+            showMessage = showMessage,
         )
     }
     viewModel { PinMenuViewModel(get()) }

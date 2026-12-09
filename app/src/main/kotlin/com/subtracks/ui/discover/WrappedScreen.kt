@@ -24,11 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -81,7 +83,8 @@ internal fun WrappedRoute(
     viewModel: WrappedViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    WrappedScreen(state, viewModel.today, onBack, viewModel::select, viewModel::refresh)
+    val startingRadio by viewModel.startingRadio.collectAsStateWithLifecycle()
+    WrappedScreen(state, viewModel.today, onBack, viewModel::select, viewModel::refresh, startingRadio, viewModel::playRadio)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -92,6 +95,8 @@ internal fun WrappedScreen(
     onBack: () -> Unit,
     onPeriod: (WrappedPeriod) -> Unit,
     onRefresh: () -> Unit,
+    startingRadio: Boolean = false,
+    onRadio: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopAppBar(
@@ -110,7 +115,7 @@ internal fun WrappedScreen(
         PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onRefresh) {
             val content = state.content
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().testTag("wrappedRecap"),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
@@ -193,9 +198,58 @@ internal fun WrappedScreen(
                                 }
                             }
                         }
+                        if (content.radioPlayCounts.isNotEmpty()) {
+                            item { WrappedRadioCard(content.recap, state.period, startingRadio, onRadio) }
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WrappedRadioCard(
+    recap: WrappedRecap,
+    period: WrappedPeriod,
+    starting: Boolean,
+    onPlay: () -> Unit,
+) {
+    val first = recap.first
+    val last = recap.last
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Brush.linearGradient(wrappedGradient(period.yearOrNull())))
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.wrapped_radio),
+                Modifier.weight(1f),
+                color = Color.White,
+                style = MaterialTheme.typography.titleLarge,
+            )
+            FilledIconButton(enabled = !starting, onClick = onPlay) {
+                if (starting) {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = stringResource(R.string.wrapped_radio_play))
+                }
+            }
+        }
+        if (first != null && last != null && first.trackId != last.trackId) {
+            Text(
+                stringResource(R.string.wrapped_radio_first_last, first.title, last.title),
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 }

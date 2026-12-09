@@ -3,9 +3,12 @@ package com.subtracks.ui.discover
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.subtracks.R
+import com.subtracks.UiMessage
 import com.subtracks.data.audiomuse.AudioMuseMoodCache
 import com.subtracks.data.audiomuse.AudioMuseScoreFetcher
 import com.subtracks.data.db.LibraryDao
+import com.subtracks.data.db.MixDao
 import com.subtracks.data.model.CoverArtRef
 import com.subtracks.data.repo.MusicFolderRepository
 import com.subtracks.data.repo.SourceRepository
@@ -24,7 +27,10 @@ import com.subtracks.data.wrapped.wrappedArtistTimeline
 import com.subtracks.data.wrapped.wrappedMoodProfile
 import com.subtracks.data.wrapped.wrappedMoodTrackIds
 import com.subtracks.data.wrapped.wrappedPlaysChart
+import com.subtracks.data.wrapped.wrappedRadioTracks
 import com.subtracks.data.wrapped.wrappedSoundtrack
+import com.subtracks.playback.PlaybackController
+import com.subtracks.playback.QueueCollection
 import com.subtracks.playback.WrappedPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -33,11 +39,14 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -47,6 +56,8 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -64,6 +75,8 @@ internal data class WrappedContent(
     val artistTimeline: WrappedArtistTimeline? = null,
     val moodProfile: WrappedMoodProfile? = null,
     val previews: Map<StorySlide, WrappedPreview> = emptyMap(),
+    val radioSourceId: Long? = null,
+    val radioPlayCounts: Map<String, Int> = emptyMap(),
 )
 
 internal data class WrappedUiState(
@@ -82,9 +95,12 @@ internal class WrappedViewModel(
     private val history: WrappedHistory,
     private val library: LibraryDao,
     folders: MusicFolderRepository,
-    online: Flow<Boolean>,
+    private val online: Flow<Boolean>,
     private val moodCache: AudioMuseMoodCache,
     private val moodFetcher: AudioMuseScoreFetcher,
+    private val mixes: MixDao,
+    private val playback: PlaybackController,
+    private val showMessage: (UiMessage) -> Unit,
 ) : ViewModel() {
     private val zone = ZoneId.systemDefault()
     val today: LocalDate get() = LocalDate.now(zone)
@@ -92,6 +108,8 @@ internal class WrappedViewModel(
     private val initialPeriod = storyYear?.let { WrappedPeriod.Year(it) } ?: WrappedPeriod.Month(YearMonth.from(today))
     private val period = savedState.getStateFlow<String?>("wrappedPeriod", null)
     private val refreshes = Channel<Unit>(Channel.CONFLATED)
+    private val _startingRadio = MutableStateFlow(false)
+    val startingRadio = _startingRadio.asStateFlow()
     private val activeLibraries =
         sources.activeSource.flatMapLatest { id ->
             if (id == null) {
@@ -145,6 +163,37 @@ internal class WrappedViewModel(
 
     fun refresh() {
         refreshes.trySend(Unit)
+    }
+
+    fun playRadio() {
+        val content = state.value.content ?: return
+        val sourceId = content.radioSourceId ?: return
+        if (_startingRadio.value || sources.activeSource.value != sourceId) return
+        _startingRadio.value = true
+        val playbackIntent = playback.currentPlaybackIntent()
+        viewModelScope.launch {
+            try {
+                val downloadedOnly = !online.first()
+                val tracks =
+                    withContext(Dispatchers.Default) {
+                        wrappedRadioTracks(content.radioPlayCounts, playableIds = { ids ->
+                            mixes.existing(sourceId, ids, downloadedOnly).map { it.id }.toSet()
+                        })
+                    }
+                if (sources.activeSource.value != sourceId || playback.currentPlaybackIntent() != playbackIntent) return@launch
+                if (tracks.isEmpty()) {
+                    showMessage(UiMessage(R.string.wrapped_radio_empty))
+                } else {
+                    playback.playMix(sourceId, tracks, QueueCollection.WrappedRadio)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                showMessage(UiMessage(R.string.wrapped_radio_failed))
+            } finally {
+                _startingRadio.value = false
+            }
+        }
     }
 
     private fun load(
@@ -211,6 +260,15 @@ internal class WrappedViewModel(
                                         artistTimeline = wrappedArtistTimeline(period, current.plays, zone),
                                         moodProfile = wrappedMoodProfile(period, current.plays, cached, zone),
                                         previews = previews,
+                                        radioSourceId = sourceId.takeIf { storyYear == null },
+                                        radioPlayCounts =
+                                            if (storyYear ==
+                                                null
+                                            ) {
+                                                current.plays.groupingBy { it.trackId }.eachCount()
+                                            } else {
+                                                emptyMap()
+                                            },
                                     ),
                             )
                         emit(current to state)

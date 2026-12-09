@@ -11,12 +11,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
@@ -109,6 +111,27 @@ class WrappedScreenTest {
             assertEquals(true, statsOpened)
             assertEquals(2024, storyYear)
         }
+    }
+
+    @Test fun recapRadioButtonStartsPlayback() {
+        val year = WrappedPeriod.Year(today.year)
+        val content = storyContent(year).copy(radioSourceId = 1, radioPlayCounts = mapOf("song" to 1))
+        var starts = 0
+        rule.setContent {
+            MaeksterTheme {
+                WrappedScreen(
+                    WrappedUiState(year, loading = false, content = content),
+                    today,
+                    onBack = {},
+                    onPeriod = {},
+                    onRefresh = {},
+                    onRadio = { starts++ },
+                )
+            }
+        }
+        rule.onNodeWithTag("wrappedRecap").performScrollToNode(hasContentDescription("Play Wrapped Radio"))
+        rule.onNodeWithContentDescription("Play Wrapped Radio").performClick()
+        rule.runOnIdle { assertEquals(1, starts) }
     }
 
     @Test fun storyUnlocksOnDecember28ForTheCurrentYear() {
