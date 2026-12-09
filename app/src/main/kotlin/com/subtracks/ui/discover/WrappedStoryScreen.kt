@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -29,12 +31,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -46,6 +51,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -60,9 +66,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import com.subtracks.R
 import com.subtracks.data.model.CoverArtRef
+import com.subtracks.data.repo.DownloadRepository
+import com.subtracks.data.repo.SourceRepository
+import com.subtracks.data.wrapped.StorySlide
 import com.subtracks.data.wrapped.WrappedRank
+import com.subtracks.playback.WrappedPreviewPlayer
+import com.subtracks.playback.WrappedPreviewState
 import com.subtracks.ui.components.CoverArt
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -72,7 +85,29 @@ internal fun WrappedStoryRoute(
     viewModel: WrappedViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    WrappedStoryScreen(year, state, onClose, viewModel::refresh)
+    val context = LocalContext.current.applicationContext
+    val sources = koinInject<SourceRepository>()
+    val downloads = koinInject<DownloadRepository>()
+    val http = koinInject<OkHttpClient>()
+    val audio =
+        remember(context, sources, downloads, http) {
+            WrappedPreviewPlayer(context, http) { preview ->
+                if (sources.activeSource.value != preview.sourceId) {
+                    null
+                } else {
+                    downloads
+                        .states()
+                        .value[preview.songId]
+                        ?.takeIf { it.sourceId == preview.sourceId }
+                        ?.let { downloads.localUri(it.songId) }
+                        ?: sources.streamUri(preview.songId, preview.durationMs, sources.quality.value)
+                }
+            }
+        }
+    DisposableEffect(audio) {
+        onDispose(audio::close)
+    }
+    WrappedStoryScreen(year, state, onClose, viewModel::refresh, audio::update)
 }
 
 @Composable
@@ -81,6 +116,7 @@ internal fun WrappedStoryScreen(
     state: WrappedUiState,
     onClose: () -> Unit,
     onRetry: () -> Unit,
+    onPreviewChanged: (WrappedPreviewState) -> Unit = {},
 ) {
     val content = state.content
     val pager = rememberPagerState { StorySlide.entries.size }
@@ -89,8 +125,14 @@ internal fun WrappedStoryScreen(
     val ready = !state.loading && !state.failed && content != null && content.recap.playCount > 0
     val page = pager.settledPage
     var held by remember { mutableStateOf(false) }
+    var muted by rememberSaveable { mutableStateOf(false) }
     var elapsedNanos by remember(year, page) { mutableLongStateOf(0L) }
-    val running = ready && lifecycleState == Lifecycle.State.RESUMED && !held && !pager.isScrollInProgress
+    val foreground = lifecycleState == Lifecycle.State.RESUMED
+    val running = ready && foreground && !held && !pager.isScrollInProgress
+    val previews = content?.previews.orEmpty()
+    val preview = if (ready) previews[StorySlide.entries[page]] else null
+    val previewState = WrappedPreviewState(preview, foreground, running, muted)
+    SideEffect { onPreviewChanged(previewState) }
     LaunchedEffect(year, page, running) {
         if (running && page < StorySlide.entries.lastIndex) {
             var previousFrame = withFrameNanos { it }
@@ -138,6 +180,15 @@ internal fun WrappedStoryScreen(
                 }
             } else {
                 Box(Modifier.weight(1f))
+            }
+            if (ready && previews.isNotEmpty()) {
+                IconButton(onClick = { muted = !muted }) {
+                    Icon(
+                        if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                        stringResource(if (muted) R.string.wrapped_unmute_story else R.string.wrapped_mute_story),
+                        tint = Color.White,
+                    )
+                }
             }
             IconButton(onClick = onClose) {
                 Icon(Icons.Rounded.Close, stringResource(R.string.wrapped_close_story), tint = Color.White)
@@ -216,8 +267,6 @@ internal fun WrappedStoryScreen(
 }
 
 private const val STORY_SLIDE_DURATION_NANOS = 10_000_000_000L
-
-private enum class StorySlide { Intro, Minutes, Track, Artist, Album, Genre, Discoveries, Closing }
 
 @Composable
 private fun StoryPage(

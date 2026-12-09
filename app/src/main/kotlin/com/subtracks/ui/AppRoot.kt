@@ -532,10 +532,10 @@ private fun MainNavigation() {
                                 )
                             }
                             dialog(
-                                route = "${Routes.WRAPPED_STORY}/{wrappedPeriod}",
+                                route = "${Routes.WRAPPED_STORY}/{wrappedStoryYear}",
                                 dialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
                             ) { entry ->
-                                val year = requireNotNull(entry.arguments?.getString("wrappedPeriod")).toInt()
+                                val year = requireNotNull(entry.arguments?.getString("wrappedStoryYear")).toInt()
                                 com.subtracks.ui.discover
                                     .WrappedStoryRoute(year, onClose = { navController.popBackStack() })
                             }

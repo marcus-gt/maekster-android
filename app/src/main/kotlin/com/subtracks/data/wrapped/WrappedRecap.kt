@@ -4,6 +4,8 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
+internal enum class StorySlide { Intro, Minutes, Track, Artist, Album, Genre, Discoveries, Closing }
+
 data class WrappedPlay(
     val playedAt: Long,
     val trackId: String,

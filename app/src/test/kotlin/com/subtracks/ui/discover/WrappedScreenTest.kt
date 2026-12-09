@@ -25,6 +25,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.subtracks.data.audiomuse.AudioMuseMoodScores
 import com.subtracks.data.audiomuse.QueueBuilderMood
+import com.subtracks.data.wrapped.StorySlide
 import com.subtracks.data.wrapped.WrappedHistorySource
 import com.subtracks.data.wrapped.WrappedMoodProfile
 import com.subtracks.data.wrapped.WrappedMoodScore
@@ -34,6 +35,8 @@ import com.subtracks.data.wrapped.WrappedPlaysChart
 import com.subtracks.data.wrapped.aggregateWrapped
 import com.subtracks.data.wrapped.wrappedArtistTimeline
 import com.subtracks.data.wrapped.wrappedMoodProfile
+import com.subtracks.playback.WrappedPreview
+import com.subtracks.playback.WrappedPreviewState
 import com.subtracks.ui.theme.MaeksterTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -146,7 +149,10 @@ class WrappedScreenTest {
 
     @Test fun storyTimerPausesForTouchAndLifecycleAndResetsAfterNavigation() {
         val year = WrappedPeriod.Year(today.year)
-        val content = storyContent(year)
+        val introPreview = WrappedPreview(1, "intro", 240_000)
+        val minutesPreview = WrappedPreview(1, "minutes", 210_000)
+        val content = storyContent(year).copy(previews = mapOf(StorySlide.Intro to introPreview, StorySlide.Minutes to minutesPreview))
+        var playback: WrappedPreviewState? = null
         var closed = false
         val owner =
             object : LifecycleOwner {
@@ -162,25 +168,32 @@ class WrappedScreenTest {
                         WrappedUiState(year, loading = false, content = content),
                         onClose = { closed = true },
                         onRetry = {},
+                        onPreviewChanged = { playback = it },
                     )
                 }
             }
         }
         rule.mainClock.advanceTimeBy(6_000)
+        rule.onNodeWithContentDescription("Mute story").performClick()
+        rule.mainClock.advanceTimeBy(250)
+        rule.runOnIdle { assertEquals(WrappedPreviewState(introPreview, foreground = true, playing = true, muted = true), playback) }
         val intro = rule.onNodeWithText("2026 Wrapped")
         intro.performTouchInput { down(center) }
         rule.mainClock.advanceTimeBy(12_000)
         intro.assertIsDisplayed()
+        rule.runOnIdle { assertEquals(false, playback?.playing) }
         intro.performTouchInput { up() }
 
         rule.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.STARTED }
         rule.mainClock.advanceTimeBy(12_000)
         intro.assertIsDisplayed()
+        rule.runOnIdle { assertEquals(false, playback?.foreground) }
         rule.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
         rule.mainClock.advanceTimeBy(3_000)
         intro.assertIsDisplayed()
         rule.mainClock.advanceTimeBy(2_000)
         rule.onNodeWithText("Minutes listened").assertIsDisplayed()
+        rule.runOnIdle { assertEquals(WrappedPreviewState(minutesPreview, foreground = true, playing = true, muted = true), playback) }
 
         rule.mainClock.advanceTimeBy(6_000)
         rule.onNodeWithText("Previous").performClick()
