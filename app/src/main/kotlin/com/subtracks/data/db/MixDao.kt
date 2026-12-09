@@ -102,11 +102,15 @@ interface MixDao {
     fun stationArtists(sourceId: Long): kotlinx.coroutines.flow.Flow<List<com.subtracks.data.model.Artist>>
 
     @Query(
-        "SELECT pe.songId AS songId, s.artistId AS artistId, " +
-            "(SELECT g.genre FROM song_genres g WHERE g.sourceId = pe.sourceId AND g.songId = pe.songId " +
-            "ORDER BY g.position LIMIT 1) AS genre FROM play_events pe " +
-            "LEFT JOIN songs s ON s.sourceId = pe.sourceId AND s.id = pe.songId " +
-            "WHERE pe.sourceId = :sourceId ORDER BY pe.playedAt DESC, pe.id DESC LIMIT :limit",
+        """
+        SELECT event.songId, COALESCE(event.artistId, song.artistId) AS artistId,
+               COALESCE(event.genre, (SELECT genre FROM song_genres
+                WHERE sourceId = song.sourceId AND songId = song.id ORDER BY position LIMIT 1)) AS genre
+        FROM play_events event
+        LEFT JOIN songs song ON song.sourceId = event.sourceId AND song.id = event.songId
+        WHERE event.sourceId = :sourceId AND $VISIBLE_PLAY_EVENT
+        ORDER BY event.playedAt DESC, event.id DESC LIMIT :limit
+        """,
     )
     suspend fun recentPlays(
         sourceId: Long,

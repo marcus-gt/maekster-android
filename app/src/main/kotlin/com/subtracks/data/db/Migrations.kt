@@ -1228,6 +1228,17 @@ val MIGRATION_69_70 =
         }
     }
 
+val MIGRATION_70_71 =
+    object : Migration(70, 71) {
+        override suspend fun migrate(connection: SQLiteConnection) {
+            connection.execSQL("ALTER TABLE play_events ADD COLUMN listenedMs INTEGER")
+            connection.execSQL("ALTER TABLE play_events ADD COLUMN libraryId TEXT")
+            connection.execSQL("ALTER TABLE play_events ADD COLUMN artistId TEXT")
+            connection.execSQL("ALTER TABLE play_events ADD COLUMN albumId TEXT")
+            connection.execSQL("ALTER TABLE play_events ADD COLUMN genre TEXT")
+        }
+    }
+
 val MIGRATIONS: Array<Migration> =
     arrayOf(
         MIGRATION_1_2,
@@ -1299,4 +1310,5 @@ val MIGRATIONS: Array<Migration> =
         MIGRATION_67_68,
         MIGRATION_68_69,
         MIGRATION_69_70,
+        MIGRATION_70_71,
     )

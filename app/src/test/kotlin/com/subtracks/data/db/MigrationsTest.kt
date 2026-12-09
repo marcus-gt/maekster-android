@@ -950,6 +950,29 @@ class MigrationsTest {
             }
         }
 
+    @Test
+    fun measuredHistoryMigrationPreservesLegacyPlaySnapshots() =
+        runTest {
+            driver.open(":memory:").use { connection ->
+                applySchema(connection, 70)
+                connection.execSQL("INSERT INTO sources (id, name, address, isActive, createdAt) VALUES (1, 's', 'http://s', 1, 0)")
+                connection.execSQL(
+                    "INSERT INTO play_events (id, sourceId, songId, playedAt, title, durationMs) " +
+                        "VALUES (42, 1, 'track', 10, 'Track', 180000)",
+                )
+
+                MIGRATION_70_71.migrate(connection)
+
+                connection
+                    .prepare("SELECT id, playedAt, durationMs, listenedMs, libraryId, artistId, albumId, genre FROM play_events")
+                    .use { row ->
+                        assertTrue(row.step())
+                        assertEquals(listOf(42L, 10L, 180_000L), (0..2).map { row.getLong(it) })
+                        assertTrue((3..7).all { row.isNull(it) })
+                    }
+            }
+        }
+
     private fun readSchema(version: Int): JSONObject = JSONObject(File(schemaDirectory, "$version.json").readText())
 
     private fun schemaShape(connection: SQLiteConnection): Map<String, TableShape> {

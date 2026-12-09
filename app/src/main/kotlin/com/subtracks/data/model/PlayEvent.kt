@@ -6,7 +6,7 @@ import androidx.room3.Index
 import androidx.room3.PrimaryKey
 
 /**
- * One play that reached the scrobble threshold, kept locally for history and Wrapped. Names are a snapshot
+ * One local history event. Names are a snapshot
  * taken at the time, so a play still reads correctly after a sync prunes or renames the song.
  */
 @Entity(
@@ -31,4 +31,9 @@ data class PlayEvent(
     val artist: String?,
     val album: String?,
     val durationMs: Long?,
+    val listenedMs: Long? = null,
+    val libraryId: String? = null,
+    val artistId: String? = null,
+    val albumId: String? = null,
+    val genre: String? = null,
 )
