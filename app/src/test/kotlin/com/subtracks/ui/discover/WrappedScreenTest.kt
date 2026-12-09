@@ -71,6 +71,7 @@ class WrappedScreenTest {
     @Test fun yearIndexOpensHistoricalRecapsAndCurrentListeningStats() {
         val selected = mutableListOf<WrappedPeriod>()
         var statsOpened = false
+        var storyYear: Int? = null
         rule.setContent {
             MaeksterTheme {
                 WrappedYearsScreen(
@@ -79,10 +80,13 @@ class WrappedScreenTest {
                     onBack = {},
                     onPeriod = { selected += it },
                     onStats = { statsOpened = true },
+                    onStory = { storyYear = it },
                 )
             }
         }
 
+        rule.onNodeWithContentDescription("Play 2024 Wrapped story").performClick()
+        rule.onNodeWithContentDescription("Play 2026 Wrapped story").assertDoesNotExist()
         rule.onNodeWithText("2027").assertDoesNotExist()
         rule.onNodeWithText("2023").assertDoesNotExist()
         rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_years.png")
@@ -92,7 +96,58 @@ class WrappedScreenTest {
         rule.runOnIdle {
             assertEquals(listOf(WrappedPeriod.AllTime, WrappedPeriod.Year(2024)), selected)
             assertEquals(true, statsOpened)
+            assertEquals(2024, storyYear)
         }
+    }
+
+    @Test fun storyUnlocksOnDecember28ForTheCurrentYear() {
+        val unlock = LocalDate.of(2026, 12, 28)
+        assertEquals(true, wrappedStoryAvailable(2025, unlock.minusDays(1)))
+        assertEquals(false, wrappedStoryAvailable(2026, unlock.minusDays(1)))
+        assertEquals(true, wrappedStoryAvailable(2026, unlock))
+        assertEquals(false, wrappedStoryAvailable(2027, unlock))
+    }
+
+    @Test fun storyPagesUseYearlyHistoryAndCanBeClosed() {
+        val year = WrappedPeriod.Year(today.year)
+        val play =
+            WrappedPlay(
+                playedAt = today.atStartOfDay().toEpochSecond(ZoneOffset.UTC),
+                trackId = "song",
+                title = "Peace Piece",
+                artistName = "Bill Evans",
+                artistId = "artist",
+                albumId = "album",
+                albumTitle = "Everybody Digs Bill Evans",
+                genre = "Jazz",
+                listenedMs = 240_000,
+                trackDurationMs = 240_000,
+            )
+        val recap = aggregateWrapped(listOf(play), year, today, ZoneOffset.UTC)
+        val content = WrappedContent(recap, WrappedHistorySource.DEVICE, false, emptyList())
+        var closed = false
+        rule.setContent {
+            MaeksterTheme {
+                WrappedStoryScreen(
+                    today.year,
+                    WrappedUiState(year, loading = false, content = content),
+                    onClose = { closed = true },
+                    onRetry = {},
+                )
+            }
+        }
+        rule.onNodeWithText("2026 Wrapped").assertIsDisplayed()
+        rule.onNodeWithText("Next").performClick()
+        rule.onNodeWithText("Minutes listened").assertIsDisplayed()
+        rule.onNodeWithText("Previous").performClick()
+        rule.onNodeWithText("2026 Wrapped").assertIsDisplayed()
+        listOf("Minutes listened", "Peace Piece", "Top artists", "Top albums", "Top genre · Jazz", "Discoveries", "Your 2026 in music")
+            .forEach { title ->
+                rule.onNodeWithText("Next").performClick()
+                rule.onNodeWithText(title).assertIsDisplayed()
+            }
+        rule.onNodeWithText("Close").performClick()
+        rule.runOnIdle { assertEquals(true, closed) }
     }
 
     @Test fun periodControlsAndRefreshRemainAvailableForEmptyHistory() {

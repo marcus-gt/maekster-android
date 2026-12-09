@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -72,6 +73,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.dialog
 import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
@@ -166,6 +168,7 @@ private object Routes {
     const val COLLECTION = "collection/{kind}/{name}?mode={mode}&style={style}"
     const val WRAPPED = "wrapped"
     const val WRAPPED_STATS = "wrapped/recap"
+    const val WRAPPED_STORY = "wrapped/story"
     const val WRAPPED_RECAP = "$WRAPPED_STATS?wrappedPeriod={wrappedPeriod}"
     const val SETTINGS = "settings"
     const val SETTINGS_PAGE = "settings/{page}"
@@ -525,7 +528,16 @@ private fun MainNavigation() {
                                         }
                                     },
                                     onStats = { navController.navigate(Routes.WRAPPED_STATS) { launchSingleTop = true } },
+                                    onStory = { navController.navigate("${Routes.WRAPPED_STORY}/$it") { launchSingleTop = true } },
                                 )
+                            }
+                            dialog(
+                                route = "${Routes.WRAPPED_STORY}/{wrappedPeriod}",
+                                dialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+                            ) { entry ->
+                                val year = requireNotNull(entry.arguments?.getString("wrappedPeriod")).toInt()
+                                com.subtracks.ui.discover
+                                    .WrappedStoryRoute(year, onClose = { navController.popBackStack() })
                             }
                             composable(
                                 route = Routes.WRAPPED_RECAP,

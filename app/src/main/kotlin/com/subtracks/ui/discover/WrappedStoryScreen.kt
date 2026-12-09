@@ -1,0 +1,260 @@
+package com.subtracks.ui.discover
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.subtracks.R
+import com.subtracks.data.model.CoverArtRef
+import com.subtracks.data.wrapped.WrappedRank
+import com.subtracks.ui.components.CoverArt
+import kotlinx.coroutines.launch
+import org.koin.compose.viewmodel.koinViewModel
+
+@Composable
+internal fun WrappedStoryRoute(
+    year: Int,
+    onClose: () -> Unit,
+    viewModel: WrappedViewModel = koinViewModel(),
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    WrappedStoryScreen(year, state, onClose, viewModel::refresh)
+}
+
+@Composable
+internal fun WrappedStoryScreen(
+    year: Int,
+    state: WrappedUiState,
+    onClose: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val content = state.content
+    val pager = rememberPagerState { StorySlide.entries.size }
+    val scope = rememberCoroutineScope()
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.linearGradient(wrappedGradient(year)))
+            .background(Color.Black.copy(alpha = 0.32f))
+            .safeDrawingPadding()
+            .padding(horizontal = 20.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (content != null && content.recap.playCount > 0) {
+                val position = stringResource(R.string.wrapped_story_progress, pager.currentPage + 1, StorySlide.entries.size)
+                Row(
+                    Modifier.weight(1f).semantics { stateDescription = position },
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    StorySlide.entries.forEachIndexed { index, _ ->
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(4.dp)
+                                .background(Color.White.copy(alpha = if (index <= pager.currentPage) 1f else 0.3f), CircleShape),
+                        )
+                    }
+                }
+            } else {
+                Box(Modifier.weight(1f))
+            }
+            IconButton(onClick = onClose) {
+                Icon(Icons.Rounded.Close, stringResource(R.string.wrapped_close_story), tint = Color.White)
+            }
+        }
+
+        when {
+            state.loading -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Color.White)
+                }
+            }
+
+            state.failed || content == null || content.recap.playCount == 0 -> {
+                Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
+                    StoryText(stringResource(if (state.failed) R.string.wrapped_failed else R.string.wrapped_empty))
+                    if (state.failed) {
+                        TextButton(onClick = onRetry) { StoryText(stringResource(R.string.wrapped_retry)) }
+                    }
+                }
+            }
+
+            else -> {
+                HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { index ->
+                    Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        StoryPage(StorySlide.entries[index], year, content)
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(
+                        enabled = pager.currentPage > 0,
+                        onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
+                    ) {
+                        Text(
+                            stringResource(R.string.wrapped_previous_slide),
+                            color = Color.White.copy(alpha = if (pager.currentPage > 0) 1f else 0.45f),
+                        )
+                    }
+                    TextButton(onClick = {
+                        if (pager.currentPage == StorySlide.entries.lastIndex) {
+                            onClose()
+                        } else {
+                            scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
+                        }
+                    }) {
+                        StoryText(
+                            stringResource(
+                                if (pager.currentPage == StorySlide.entries.lastIndex) R.string.info_close else R.string.wrapped_next_slide,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class StorySlide { Intro, Minutes, Track, Artist, Album, Genre, Discoveries, Closing }
+
+@Composable
+private fun StoryPage(
+    slide: StorySlide,
+    year: Int,
+    content: WrappedContent,
+) {
+    val recap = content.recap
+    when (slide) {
+        StorySlide.Intro -> {
+            Icon(painterResource(R.drawable.ic_maekster_mark), null, Modifier.size(84.dp), tint = Color.White)
+            StoryText(stringResource(R.string.wrapped_story_title, year.toString()), heading = true)
+        }
+
+        StorySlide.Minutes -> {
+            StoryText(stringResource(R.string.wrapped_minutes_listened), heading = true)
+            StoryText(stringResource(R.string.wrapped_total_minutes, recap.listenedMs / 60_000), heading = true)
+        }
+
+        StorySlide.Track -> {
+            StoryRanking(R.string.wrapped_top_tracks, recap.topTracks, content.tracks)
+        }
+
+        StorySlide.Artist -> {
+            StoryRanking(R.string.wrapped_top_artists, recap.topArtists, content.artists)
+        }
+
+        StorySlide.Album -> {
+            StoryRanking(R.string.wrapped_top_albums, recap.topAlbums, content.albums)
+        }
+
+        StorySlide.Genre -> {
+            StoryText(
+                recap.dominantGenre?.let { stringResource(R.string.wrapped_top_genre, it) }
+                    ?: stringResource(R.string.wrapped_no_genre),
+                heading = true,
+            )
+        }
+
+        StorySlide.Discoveries -> {
+            StoryText(stringResource(R.string.wrapped_discoveries), heading = true)
+            StoryText(pluralStringResource(R.plurals.wrapped_tracks, recap.uniqueTracks, recap.uniqueTracks))
+            StoryText(pluralStringResource(R.plurals.wrapped_artists, recap.uniqueArtists, recap.uniqueArtists))
+            StoryText(pluralStringResource(R.plurals.wrapped_albums, recap.uniqueAlbums, recap.uniqueAlbums))
+        }
+
+        StorySlide.Closing -> {
+            StoryText(stringResource(R.string.wrapped_story_summary, year), heading = true)
+            StoryText(stringResource(R.string.wrapped_minutes, recap.listenedMs / 60_000))
+            StoryText(pluralStringResource(R.plurals.wrapped_plays, recap.playCount, recap.playCount))
+            recap.topTracks.firstOrNull()?.let { StoryText(it.title) }
+            recap.topArtists.firstOrNull()?.let { StoryText(it.title) }
+        }
+    }
+}
+
+@Composable
+private fun StoryRanking(
+    title: Int,
+    ranks: List<WrappedRank>,
+    art: Map<String, CoverArtRef?>,
+) {
+    StoryText(stringResource(title), heading = true)
+    val leader = ranks.firstOrNull()
+    if (leader == null) {
+        StoryText(stringResource(R.string.wrapped_no_ranking))
+        return
+    }
+
+    val shape = if (title == R.string.wrapped_top_artists) CircleShape else RoundedCornerShape(16.dp)
+    CoverArt(art[leader.id], leader.title, Modifier.size(168.dp).clip(shape))
+    StoryText(leader.title, heading = true)
+    if (title != R.string.wrapped_top_artists) StoryText(leader.artistName)
+
+    ranks.drop(1).take(4).forEachIndexed { index, rank ->
+        Row(
+            Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StoryText(stringResource(R.string.wrapped_artist_timeline_rank, index + 2))
+            CoverArt(art[rank.id], rank.title, Modifier.size(32.dp).clip(shape))
+            Text(rank.title, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            StoryText(pluralStringResource(R.plurals.wrapped_plays, rank.playCount, rank.playCount))
+        }
+    }
+}
+
+@Composable
+private fun StoryText(
+    text: String,
+    heading: Boolean = false,
+) {
+    Text(
+        text,
+        modifier = if (heading) Modifier.semantics { heading() } else Modifier,
+        color = Color.White,
+        style = if (heading) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.bodyLarge,
+    )
+}

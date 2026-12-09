@@ -426,6 +426,20 @@
     <string name="wrapped_discover_description">Your listening recap</string>
     <string name="wrapped_all_time">All Time</string>
     <string name="wrapped_listening_stats">View listening stats</string>
+    <string name="wrapped_play_story">Play %1$s Wrapped story</string>
+    <string name="wrapped_close_story">Close Wrapped story</string>
+    <string name="wrapped_story_title">%1$s Wrapped</string>
+    <string name="wrapped_story_summary">Your %1$d in music</string>
+    <string name="wrapped_story_progress">Slide %1$d of %2$d</string>
+    <string name="wrapped_previous_slide">Previous</string>
+    <string name="wrapped_next_slide">Next</string>
+    <string name="wrapped_discoveries">Discoveries</string>
+    <string name="wrapped_no_genre">No genre information for this year.</string>
+    <string name="wrapped_no_ranking">No ranking for this year.</string>
+    <plurals name="wrapped_tracks">
+        <item quantity="one">%1$,d song</item>
+        <item quantity="other">%1$,d songs</item>
+    </plurals>
     <string name="wrapped_full_year">Full year</string>
     <string name="wrapped_refresh">Refresh listening recap</string>
     <string name="wrapped_retry">Try again</string>

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.PlayCircleFilled
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,18 +39,25 @@ import com.subtracks.R
 import com.subtracks.data.wrapped.WrappedPeriod
 import org.koin.compose.viewmodel.koinViewModel
 import java.time.LocalDate
+import java.time.Month
 
 @Composable
 internal fun WrappedYearsRoute(
     onBack: () -> Unit,
     onPeriod: (String) -> Unit,
     onStats: () -> Unit,
+    onStory: (Int) -> Unit,
     viewModel: WrappedViewModel = koinViewModel(),
 ) {
     val today = viewModel.today
     val firstYear by viewModel.firstYear.collectAsStateWithLifecycle(initialValue = today.year)
-    WrappedYearsScreen(firstYear, today, onBack, { onPeriod(it.toStringKey()) }, onStats)
+    WrappedYearsScreen(firstYear, today, onBack, { onPeriod(it.toStringKey()) }, onStats, onStory)
 }
+
+internal fun wrappedStoryAvailable(
+    year: Int,
+    today: LocalDate,
+): Boolean = year < today.year || (year == today.year && today >= LocalDate.of(year, Month.DECEMBER, 28))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,6 +67,7 @@ internal fun WrappedYearsScreen(
     onBack: () -> Unit,
     onPeriod: (WrappedPeriod) -> Unit,
     onStats: () -> Unit,
+    onStory: (Int) -> Unit,
 ) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopAppBar(
@@ -82,8 +91,22 @@ internal fun WrappedYearsScreen(
                 }
             }
             items(wrappedYears(firstYear, today).toList(), key = { it }) { year ->
-                WrappedYearTile(year.toString(), wrappedGradient(year)) {
-                    onPeriod(WrappedPeriod.Year(year))
+                Box {
+                    WrappedYearTile(year.toString(), wrappedGradient(year)) {
+                        onPeriod(WrappedPeriod.Year(year))
+                    }
+                    if (wrappedStoryAvailable(year, today)) {
+                        IconButton(
+                            onClick = { onStory(year) },
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.PlayCircleFilled,
+                                contentDescription = stringResource(R.string.wrapped_play_story, year.toString()),
+                                tint = Color.White,
+                            )
+                        }
+                    }
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
