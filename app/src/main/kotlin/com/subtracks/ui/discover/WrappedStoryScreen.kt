@@ -1,6 +1,8 @@
 package com.subtracks.ui.discover
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,13 +29,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -42,7 +54,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import com.subtracks.R
 import com.subtracks.data.model.CoverArtRef
 import com.subtracks.data.wrapped.WrappedRank
@@ -70,6 +85,23 @@ internal fun WrappedStoryScreen(
     val content = state.content
     val pager = rememberPagerState { StorySlide.entries.size }
     val scope = rememberCoroutineScope()
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val ready = !state.loading && !state.failed && content != null && content.recap.playCount > 0
+    val page = pager.settledPage
+    var held by remember { mutableStateOf(false) }
+    var elapsedNanos by remember(year, page) { mutableLongStateOf(0L) }
+    val running = ready && lifecycleState == Lifecycle.State.RESUMED && !held && !pager.isScrollInProgress
+    LaunchedEffect(year, page, running) {
+        if (running && page < StorySlide.entries.lastIndex) {
+            var previousFrame = withFrameNanos { it }
+            while (elapsedNanos < STORY_SLIDE_DURATION_NANOS) {
+                val frame = withFrameNanos { it }
+                elapsedNanos += frame - previousFrame
+                previousFrame = frame
+            }
+            scope.launch { pager.animateScrollToPage(page + 1) }
+        }
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -79,7 +111,7 @@ internal fun WrappedStoryScreen(
             .padding(horizontal = 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (content != null && content.recap.playCount > 0) {
+            if (ready) {
                 val position = stringResource(R.string.wrapped_story_progress, pager.currentPage + 1, StorySlide.entries.size)
                 Row(
                     Modifier.weight(1f).semantics { stateDescription = position },
@@ -90,7 +122,17 @@ internal fun WrappedStoryScreen(
                             Modifier
                                 .weight(1f)
                                 .height(4.dp)
-                                .background(Color.White.copy(alpha = if (index <= pager.currentPage) 1f else 0.3f), CircleShape),
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.3f))
+                                .drawBehind {
+                                    val fraction =
+                                        when {
+                                            index < page || page == StorySlide.entries.lastIndex -> 1f
+                                            index == page -> (elapsedNanos.toFloat() / STORY_SLIDE_DURATION_NANOS).coerceAtMost(1f)
+                                            else -> 0f
+                                        }
+                                    drawRect(Color.White, size = Size(size.width * fraction, size.height))
+                                },
                         )
                     }
                 }
@@ -119,7 +161,23 @@ internal fun WrappedStoryScreen(
             }
 
             else -> {
-                HorizontalPager(state = pager, modifier = Modifier.weight(1f)) { index ->
+                HorizontalPager(
+                    state = pager,
+                    modifier =
+                        Modifier.weight(1f).pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                held = true
+                                try {
+                                    do {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    } while (event.changes.any { it.pressed })
+                                } finally {
+                                    held = false
+                                }
+                            }
+                        },
+                ) { index ->
                     Column(
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
@@ -156,6 +214,8 @@ internal fun WrappedStoryScreen(
         }
     }
 }
+
+private const val STORY_SLIDE_DURATION_NANOS = 10_000_000_000L
 
 private enum class StorySlide { Intro, Minutes, Track, Artist, Album, Genre, Discoveries, Closing }
 

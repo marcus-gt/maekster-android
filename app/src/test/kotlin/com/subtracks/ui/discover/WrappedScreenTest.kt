@@ -17,6 +17,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.subtracks.data.audiomuse.AudioMuseMoodScores
@@ -110,6 +114,89 @@ class WrappedScreenTest {
 
     @Test fun storyPagesUseYearlyHistoryAndCanBeClosed() {
         val year = WrappedPeriod.Year(today.year)
+        val content = storyContent(year)
+        var closed = false
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            MaeksterTheme {
+                WrappedStoryScreen(
+                    today.year,
+                    WrappedUiState(year, loading = false, content = content),
+                    onClose = { closed = true },
+                    onRetry = {},
+                )
+            }
+        }
+        rule.onNodeWithText("2026 Wrapped").assertIsDisplayed()
+        rule.onNodeWithText("Next").performClick()
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.onNodeWithText("Minutes listened").assertIsDisplayed()
+        rule.onNodeWithText("Previous").performClick()
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.onNodeWithText("2026 Wrapped").assertIsDisplayed()
+        listOf("Minutes listened", "Peace Piece", "Top artists", "Top albums", "Top genre · Jazz", "Discoveries", "Your 2026 in music")
+            .forEach { title ->
+                rule.onNodeWithText("Next").performClick()
+                rule.mainClock.advanceTimeBy(1_000)
+                rule.onNodeWithText(title).assertIsDisplayed()
+            }
+        rule.onNodeWithText("Close").performClick()
+        rule.runOnIdle { assertEquals(true, closed) }
+    }
+
+    @Test fun storyTimerPausesForTouchAndLifecycleAndResetsAfterNavigation() {
+        val year = WrappedPeriod.Year(today.year)
+        val content = storyContent(year)
+        var closed = false
+        val owner =
+            object : LifecycleOwner {
+                override val lifecycle = LifecycleRegistry.createUnsafe(this)
+            }
+        owner.lifecycle.currentState = Lifecycle.State.RESUMED
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                MaeksterTheme {
+                    WrappedStoryScreen(
+                        today.year,
+                        WrappedUiState(year, loading = false, content = content),
+                        onClose = { closed = true },
+                        onRetry = {},
+                    )
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(6_000)
+        val intro = rule.onNodeWithText("2026 Wrapped")
+        intro.performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(12_000)
+        intro.assertIsDisplayed()
+        intro.performTouchInput { up() }
+
+        rule.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.STARTED }
+        rule.mainClock.advanceTimeBy(12_000)
+        intro.assertIsDisplayed()
+        rule.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
+        rule.mainClock.advanceTimeBy(3_000)
+        intro.assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.onNodeWithText("Minutes listened").assertIsDisplayed()
+
+        rule.mainClock.advanceTimeBy(6_000)
+        rule.onNodeWithText("Previous").performClick()
+        rule.mainClock.advanceTimeBy(6_000)
+        intro.assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(5_000)
+        rule.onNodeWithText("Minutes listened").assertIsDisplayed()
+
+        repeat(6) { rule.mainClock.advanceTimeBy(11_000) }
+        rule.onNodeWithText("Your 2026 in music").assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(12_000)
+        rule.onNodeWithText("Your 2026 in music").assertIsDisplayed()
+        rule.runOnIdle { assertEquals(false, closed) }
+    }
+
+    private fun storyContent(year: WrappedPeriod.Year): WrappedContent {
         val play =
             WrappedPlay(
                 playedAt = today.atStartOfDay().toEpochSecond(ZoneOffset.UTC),
@@ -124,30 +211,7 @@ class WrappedScreenTest {
                 trackDurationMs = 240_000,
             )
         val recap = aggregateWrapped(listOf(play), year, today, ZoneOffset.UTC)
-        val content = WrappedContent(recap, WrappedHistorySource.DEVICE, false, emptyList())
-        var closed = false
-        rule.setContent {
-            MaeksterTheme {
-                WrappedStoryScreen(
-                    today.year,
-                    WrappedUiState(year, loading = false, content = content),
-                    onClose = { closed = true },
-                    onRetry = {},
-                )
-            }
-        }
-        rule.onNodeWithText("2026 Wrapped").assertIsDisplayed()
-        rule.onNodeWithText("Next").performClick()
-        rule.onNodeWithText("Minutes listened").assertIsDisplayed()
-        rule.onNodeWithText("Previous").performClick()
-        rule.onNodeWithText("2026 Wrapped").assertIsDisplayed()
-        listOf("Minutes listened", "Peace Piece", "Top artists", "Top albums", "Top genre · Jazz", "Discoveries", "Your 2026 in music")
-            .forEach { title ->
-                rule.onNodeWithText("Next").performClick()
-                rule.onNodeWithText(title).assertIsDisplayed()
-            }
-        rule.onNodeWithText("Close").performClick()
-        rule.runOnIdle { assertEquals(true, closed) }
+        return WrappedContent(recap, WrappedHistorySource.DEVICE, false, emptyList())
     }
 
     @Test fun periodControlsAndRefreshRemainAvailableForEmptyHistory() {
