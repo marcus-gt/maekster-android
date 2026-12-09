@@ -3,6 +3,8 @@ package com.subtracks.ui.discover
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.subtracks.data.audiomuse.AudioMuseMoodCache
+import com.subtracks.data.audiomuse.AudioMuseScoreFetcher
 import com.subtracks.data.db.LibraryDao
 import com.subtracks.data.model.CoverArtRef
 import com.subtracks.data.repo.MusicFolderRepository
@@ -11,16 +13,22 @@ import com.subtracks.data.wrapped.WrappedArtistTimeline
 import com.subtracks.data.wrapped.WrappedHistory
 import com.subtracks.data.wrapped.WrappedHistoryResult
 import com.subtracks.data.wrapped.WrappedHistorySource
+import com.subtracks.data.wrapped.WrappedMoodProfile
 import com.subtracks.data.wrapped.WrappedPeriod
 import com.subtracks.data.wrapped.WrappedPlaysChart
 import com.subtracks.data.wrapped.WrappedRecap
 import com.subtracks.data.wrapped.aggregateWrapped
 import com.subtracks.data.wrapped.previousYear
 import com.subtracks.data.wrapped.wrappedArtistTimeline
+import com.subtracks.data.wrapped.wrappedMoodProfile
+import com.subtracks.data.wrapped.wrappedMoodTrackIds
 import com.subtracks.data.wrapped.wrappedPlaysChart
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
@@ -35,6 +43,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transform
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -50,6 +59,7 @@ internal data class WrappedContent(
     val albums: Map<String, CoverArtRef?> = emptyMap(),
     val playsChart: WrappedPlaysChart? = null,
     val artistTimeline: WrappedArtistTimeline? = null,
+    val moodProfile: WrappedMoodProfile? = null,
 )
 
 internal data class WrappedUiState(
@@ -68,6 +78,8 @@ internal class WrappedViewModel(
     private val library: LibraryDao,
     folders: MusicFolderRepository,
     online: Flow<Boolean>,
+    private val moodCache: AudioMuseMoodCache,
+    private val moodFetcher: AudioMuseScoreFetcher,
 ) : ViewModel() {
     private val zone = ZoneId.systemDefault()
     val today: LocalDate get() = LocalDate.now(zone)
@@ -120,10 +132,11 @@ internal class WrappedViewModel(
         flow {
             emit(WrappedUiState(period, refreshing = refresh))
             val now = Instant.now()
+            var fetchMoods = refresh
             emitAll(
                 history
                     .plays(sourceId, period, now, zone, refresh)
-                    .map { current ->
+                    .transform { current ->
                         val recap = aggregateWrapped(current.plays, period, now.atZone(zone).toLocalDate(), zone)
                         val listeningClock = Array(7) { IntArray(24) }
                         for (play in current.plays) {
@@ -147,7 +160,9 @@ internal class WrappedViewModel(
                                             ?: sources.coverArt(it.coverArt ?: it.coverArts.firstOrNull(), thumbnail = true)
                                     }
                             }
-                        current to
+                        val trackIds = wrappedMoodTrackIds(current.plays)
+                        val cached = moodCache.read(sourceId, trackIds)
+                        val state =
                             WrappedUiState(
                                 period,
                                 loading = false,
@@ -161,8 +176,18 @@ internal class WrappedViewModel(
                                         tracks,
                                         albums,
                                         artistTimeline = wrappedArtistTimeline(period, current.plays, zone),
+                                        moodProfile = wrappedMoodProfile(period, current.plays, cached, zone),
                                     ),
                             )
+                        emit(current to state)
+                        if (fetchMoods && trackIds.any { it !in cached }) {
+                            fetchMoods = false
+                            val scores = fetchMoodScores(sourceId, trackIds)
+                            if (scores != null && scores != cached) {
+                                val profile = wrappedMoodProfile(period, current.plays, scores, zone)
+                                emit(current to state.copy(content = state.content?.copy(moodProfile = profile)))
+                            }
+                        }
                     }.combine(priorHistory(sourceId, period, now, refresh)) { (current, state), previous ->
                         state.copy(content = state.content?.copy(playsChart = wrappedPlaysChart(period, current, previous, zone)))
                     },
@@ -170,6 +195,18 @@ internal class WrappedViewModel(
         }.catch {
             emit(WrappedUiState(period, loading = false, failed = true))
         }.flowOn(Dispatchers.Default)
+
+    private suspend fun fetchMoodScores(
+        sourceId: Long,
+        trackIds: List<String>,
+    ) = try {
+        moodFetcher.fetch(sourceId, trackIds).scores
+    } catch (_: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        null
+    } catch (_: Exception) {
+        null
+    }
 
     private fun priorHistory(
         sourceId: Long,

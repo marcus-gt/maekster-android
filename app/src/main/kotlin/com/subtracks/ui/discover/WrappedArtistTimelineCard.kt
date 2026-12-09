@@ -41,12 +41,33 @@ import com.subtracks.data.wrapped.WrappedArtistTimeline
 import com.subtracks.data.wrapped.WrappedPeriod
 import java.time.Month
 import java.time.format.TextStyle
+import java.util.Locale
 
 private val artistLinesOnDark =
     listOf(Color(0xFF8DC6FF), Color(0xFF83D8AB), Color(0xFFFFAC73), Color(0xFFD9ADFF), Color(0xFFFF94B2))
 private val artistLinesOnLight =
     listOf(Color(0xFF005EB3), Color(0xFF18734B), Color(0xFFA64B00), Color(0xFF7637A0), Color(0xFFAB305A))
 private val rankTicks = listOf(1, 5, WRAPPED_ARTIST_RANK_LIMIT)
+
+internal fun wrappedTimelineLabel(
+    period: WrappedPeriod,
+    bucket: Int,
+    locale: Locale,
+): String =
+    when (period) {
+        is WrappedPeriod.Month -> {
+            val first = (bucket - 1) * 7 + 1
+            "$first–${minOf(first + 6, period.value.lengthOfMonth())}"
+        }
+
+        is WrappedPeriod.Year -> {
+            Month.of(bucket).getDisplayName(TextStyle.SHORT_STANDALONE, locale)
+        }
+
+        WrappedPeriod.AllTime -> {
+            bucket.toString()
+        }
+    }
 
 @Composable
 internal fun WrappedArtistTimelineCard(
@@ -56,23 +77,7 @@ internal fun WrappedArtistTimelineCard(
     val locale = LocalConfiguration.current.locales[0]
     val surface = MaterialTheme.colorScheme.surfaceContainer
     val lineColors = if (surface.luminance() < 0.5f) artistLinesOnDark else artistLinesOnLight
-    val labels =
-        timeline.buckets.map { bucket ->
-            when (period) {
-                is WrappedPeriod.Month -> {
-                    val first = (bucket - 1) * 7 + 1
-                    "$first–${minOf(first + 6, period.value.lengthOfMonth())}"
-                }
-
-                is WrappedPeriod.Year -> {
-                    Month.of(bucket).getDisplayName(TextStyle.SHORT_STANDALONE, locale)
-                }
-
-                WrappedPeriod.AllTime -> {
-                    bucket.toString()
-                }
-            }
-        }
+    val labels = timeline.buckets.map { wrappedTimelineLabel(period, it, locale) }
 
     Surface(
         modifier = Modifier.fillMaxWidth().heightIn(min = 246.dp),

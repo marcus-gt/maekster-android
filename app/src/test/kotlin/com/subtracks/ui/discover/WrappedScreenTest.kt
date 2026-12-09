@@ -2,9 +2,11 @@ package com.subtracks.ui.discover
 
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -14,14 +16,20 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.subtracks.data.audiomuse.AudioMuseMoodScores
+import com.subtracks.data.audiomuse.QueueBuilderMood
 import com.subtracks.data.wrapped.WrappedHistorySource
+import com.subtracks.data.wrapped.WrappedMoodProfile
+import com.subtracks.data.wrapped.WrappedMoodScore
 import com.subtracks.data.wrapped.WrappedPeriod
 import com.subtracks.data.wrapped.WrappedPlay
 import com.subtracks.data.wrapped.WrappedPlaysChart
 import com.subtracks.data.wrapped.aggregateWrapped
 import com.subtracks.data.wrapped.wrappedArtistTimeline
+import com.subtracks.data.wrapped.wrappedMoodProfile
 import com.subtracks.ui.theme.MaeksterTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -113,6 +121,28 @@ class WrappedScreenTest {
         rule.onNodeWithText("ListenBrainz is unavailable. Showing plays from this device.").assertExists()
     }
 
+    @Test fun moodCardAtDoubleFontScale() {
+        val profile =
+            WrappedMoodProfile(
+                listOf(WrappedMoodScore(QueueBuilderMood.RELAXED, 0.75), WrappedMoodScore(QueueBuilderMood.HAPPY, 0.5)),
+                mapOf(1 to QueueBuilderMood.RELAXED),
+                scoredPlays = 8,
+                totalPlays = 20,
+            )
+        rule.setContent {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, 2f)) {
+                MaeksterTheme { WrappedMoodCard(profile, month, 1..5) }
+            }
+        }
+
+        rule.onNodeWithText("Top mood: Relaxed").assertIsDisplayed()
+        rule.onNodeWithContentDescription("1–7 · Relaxed").assertIsDisplayed()
+        rule.onNodeWithContentDescription("8–14 · Not enough analyzed plays").assertIsDisplayed()
+        rule.onNodeWithText("AudioMuse analyzed 8 of 20 plays.").assertIsDisplayed()
+        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_mood_large_text.png")
+    }
+
     @Test fun recapScreenshot() {
         val plays =
             List(100) { index ->
@@ -132,6 +162,7 @@ class WrappedScreenTest {
         val recap = aggregateWrapped(plays, month, today, ZoneOffset.UTC)
         val clock = List(7) { day -> List(24) { hour -> (day + hour) % 12 } }
         val chart = WrappedPlaysChart(1, List(31) { if (it == 11) 100 else 0 }, List(31) { if (it == 11) 50 else 0 })
+        var showMood by mutableStateOf(false)
         val content =
             WrappedContent(
                 recap,
@@ -145,7 +176,30 @@ class WrappedScreenTest {
             MaeksterTheme {
                 Surface {
                     WrappedScreen(
-                        WrappedUiState(month, loading = false, content = content),
+                        WrappedUiState(
+                            month,
+                            loading = false,
+                            content =
+                                content.copy(
+                                    moodProfile =
+                                        if (showMood) {
+                                            wrappedMoodProfile(
+                                                month,
+                                                plays,
+                                                mapOf(
+                                                    "track-0" to
+                                                        AudioMuseMoodScores(
+                                                            mapOf("relaxed" to 0.75, "happy" to 0.5, "danceable" to 0.625),
+                                                            emptyList(),
+                                                        ),
+                                                ),
+                                                ZoneOffset.UTC,
+                                            )
+                                        } else {
+                                            null
+                                        },
+                                ),
+                        ),
                         today,
                         onBack = {},
                         onPeriod = {},
@@ -168,5 +222,15 @@ class WrappedScreenTest {
         rule.onNodeWithTag("wrappedInsights").performTouchInput { swipeLeft() }
         rule.onNodeWithText("Most plays on Monday", substring = true).assertIsDisplayed()
         rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_clock.png")
+        rule.onNodeWithTag("wrappedInsights").performTouchInput { swipeLeft() }
+        rule.onNodeWithText("Most plays on Monday", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Mood").assertDoesNotExist()
+
+        rule.runOnIdle { showMood = true }
+        rule.onNodeWithTag("wrappedInsights").performTouchInput { swipeLeft() }
+        rule.onNodeWithText("Top mood: Relaxed").assertIsDisplayed()
+        rule.onNodeWithText("AudioMuse analyzed 10 of 100 plays.").assertIsDisplayed()
+        rule.onNodeWithContentDescription("1–7 · Happy").assertIsDisplayed()
+        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_mood.png")
     }
 }

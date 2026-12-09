@@ -617,6 +617,8 @@ fun appModule(
                 combine(sources.offline, networkAvailable(context.applicationContext)) { offline, connected ->
                     !offline && connected
                 },
+            moodCache = get(),
+            moodFetcher = get(),
         )
     }
     viewModel { PinMenuViewModel(get()) }

@@ -449,6 +449,15 @@
     <string name="wrapped_artist_timeline_rank">#%1$d</string>
     <string name="wrapped_artist_timeline_rank_at">%1$s, rank %2$d</string>
     <string name="wrapped_artist_timeline_unranked">Outside the top ten in each interval</string>
+    <string name="wrapped_mood">Mood</string>
+    <string name="wrapped_mood_top">Top mood: %1$s</string>
+    <string name="wrapped_mood_standouts">Stood out</string>
+    <string name="wrapped_mood_too_few_plays">Not enough analyzed plays</string>
+    <string name="wrapped_mood_score">%1$s · %2$s</string>
+    <plurals name="wrapped_mood_coverage">
+        <item quantity="one">AudioMuse analyzed %1$d of %2$d play.</item>
+        <item quantity="other">AudioMuse analyzed %1$d of %2$d plays.</item>
+    </plurals>
     <string name="wrapped_listening_clock">Listening clock</string>
     <string name="wrapped_peak_hour">Most plays on %1$s around %2$s</string>
     <string name="wrapped_top_artists">Top artists</string>

@@ -289,7 +289,8 @@ private fun WrappedInsights(
     val artistTimeline = content.artistTimeline?.takeIf { it.artists.isNotEmpty() }
     val timelinePage = if (playsChart == null) 1 else 2
     val clockPage = if (artistTimeline == null) timelinePage else timelinePage + 1
-    val pager = rememberPagerState { clockPage + 1 }
+    val mood = content.moodProfile
+    val pager = rememberPagerState { clockPage + if (mood == null) 1 else 2 }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HorizontalPager(
             state = pager,
@@ -302,7 +303,8 @@ private fun WrappedInsights(
                 page == 0 -> WrappedSummary(content.recap, period)
                 page == 1 && playsChart != null -> WrappedPlaysCard(playsChart, period)
                 page == timelinePage && artistTimeline != null -> WrappedArtistTimelineCard(artistTimeline, period)
-                else -> ListeningClock(content.listeningClock)
+                page == clockPage -> ListeningClock(content.listeningClock)
+                mood != null && artistTimeline != null -> WrappedMoodCard(mood, period, artistTimeline.buckets)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {

@@ -2,6 +2,7 @@ package com.subtracks.data.wrapped
 
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 
 internal data class WrappedArtistTimeline(
     val buckets: IntRange,
@@ -15,6 +16,13 @@ internal data class WrappedArtistTrend(
 
 internal const val WRAPPED_ARTIST_RANK_LIMIT = 10
 
+internal fun WrappedPeriod.timelineBucket(date: ZonedDateTime): Int =
+    when (this) {
+        is WrappedPeriod.Month -> (date.dayOfMonth - 1) / 7 + 1
+        is WrappedPeriod.Year -> date.monthValue
+        WrappedPeriod.AllTime -> date.year
+    }
+
 internal fun wrappedArtistTimeline(
     period: WrappedPeriod,
     plays: List<WrappedPlay>,
@@ -25,12 +33,7 @@ internal fun wrappedArtistTimeline(
     val byBucket = sortedMapOf<Int, MutableMap<String, Long>>()
     for (play in plays) {
         val date = Instant.ofEpochSecond(play.playedAt).atZone(zone)
-        val bucket =
-            when (period) {
-                is WrappedPeriod.Month -> (date.dayOfMonth - 1) / 7 + 1
-                is WrappedPeriod.Year -> date.monthValue
-                WrappedPeriod.AllTime -> date.year
-            }
+        val bucket = period.timelineBucket(date)
         val id = play.artistId ?: "name:${play.artistName}"
         val duration = play.effectiveDurationMs
         names.putIfAbsent(id, play.artistName)
