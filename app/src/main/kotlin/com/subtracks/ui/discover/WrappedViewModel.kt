@@ -68,6 +68,7 @@ internal data class WrappedUiState(
     val refreshing: Boolean = false,
     val failed: Boolean = false,
     val content: WrappedContent? = null,
+    val firstYear: Int? = null,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -108,7 +109,12 @@ internal class WrappedViewModel(
                         .receiveAsFlow()
                         .map { true }
                         .onStart { emit(false) }
-                        .flatMapLatest { refresh -> load(sourceId, selected, refresh) }
+                        .flatMapLatest { refresh ->
+                            val years = history.firstYear(sourceId, Instant.now(), zone, refresh).catch { emit(today.year) }
+                            load(sourceId, selected, refresh).combine(years) { recap, firstYear ->
+                                recap.copy(firstYear = firstYear)
+                            }
+                        }
                 }
             }.stateIn(
                 viewModelScope,

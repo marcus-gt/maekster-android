@@ -98,6 +98,28 @@ internal class ListenBrainzHistoryStore(
             }
         }
 
+    suspend fun oldestListenAt(
+        account: ListenBrainzHistoryAccount,
+        canFetch: Boolean,
+        refresh: Boolean,
+    ): Long? =
+        withContext(Dispatchers.IO) {
+            val file = cacheFile(account, "oldest")
+            val cached = read(file)?.listens?.firstOrNull()?.listenedAt
+            if (!canFetch || (cached != null && !refresh)) return@withContext cached
+
+            val oldest =
+                try {
+                    api.oldestListen(account)
+                } catch (_: ListenBrainzException) {
+                    return@withContext cached
+                }
+            if (oldest != null || cached != null) {
+                save(file, listOfNotNull(oldest), finalized = false, coveredUntil = 0)
+            }
+            oldest?.listenedAt
+        }
+
     private fun cachedMonths(
         account: ListenBrainzHistoryAccount,
         bounds: WrappedBounds,

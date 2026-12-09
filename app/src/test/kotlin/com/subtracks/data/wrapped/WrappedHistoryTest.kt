@@ -10,6 +10,7 @@ import com.subtracks.data.listenbrainz.ListenTrack
 import com.subtracks.data.model.PlayEvent
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +50,11 @@ class WrappedHistoryTest {
                     from: Long,
                     to: Long,
                 ) = flowOf(listOf(devicePlay))
+
+                override fun oldestWrappedPlayAt(
+                    sourceId: Long,
+                    now: Long,
+                ) = flowOf(devicePlay.playedAt)
 
                 override suspend fun count(sourceId: Long): Long = error("Unexpected device read")
             },
@@ -448,6 +454,33 @@ class WrappedHistoryTest {
             val cached = history(account) { _, _ -> offline() }.plays(7, period, today.atHour(12), zone).first()
             assertEquals(WrappedHistorySource.LISTENBRAINZ_CACHE, cached.source)
             assertTrue(cached.plays.isEmpty())
+        }
+
+    @Test
+    fun firstYearReusesTheAccountBoundOfflineAndFallsBackForAnotherAccount() =
+        runBlocking {
+            val now = today.atHour(12)
+            val boundary = LocalDate.of(2020, 1, 1).atHour(0).epochSecond
+            val api =
+                object : ListenBrainzHistoryApi {
+                    override suspend fun historyPage(
+                        account: ListenBrainzHistoryAccount,
+                        before: Long,
+                    ): List<HistoryListen> = error("The year picker must not page through history")
+
+                    override suspend fun oldestListen(account: ListenBrainzHistoryAccount): HistoryListen {
+                        assertEquals(this@WrappedHistoryTest.account, account)
+                        return listen(boundary, "oldest")
+                    }
+                }
+            val localZone = ZoneOffset.ofHours(-1)
+            assertEquals(2019, history(account, api = api).firstYear(7, now, localZone, refresh = false).last())
+
+            val offlineApi = ListenBrainzHistoryApi { _, _ -> error("Unexpected network request") }
+            val offline = history(account, canFetch = false, api = offlineApi)
+            assertEquals(2019, offline.firstYear(7, now, localZone, refresh = false).last())
+            val other = history(account.copy(username = "other"), canFetch = false, api = offlineApi)
+            assertEquals(2026, other.firstYear(7, now, localZone, refresh = false).last())
         }
 
     private fun history(

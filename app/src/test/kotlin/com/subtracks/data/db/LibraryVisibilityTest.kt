@@ -292,7 +292,7 @@ class LibraryVisibilityTest {
                 dao.recordPlay(id, "b", bounds.from + 1)
                 dao.recordPlay(id, "pruned", bounds.from + 2)
                 dao.recordPlay(id, "b", bounds.until)
-                dao.recordPlay(other, "b", bounds.from + 1)
+                dao.recordPlay(other, "b", bounds.from - 2)
                 dao.deleteSongs(id, listOf("pruned"))
 
                 val history = DeviceWrappedHistory(db.playEventDao())
@@ -319,6 +319,11 @@ class LibraryVisibilityTest {
 
                         assertTrue(folders.setEnabled(id, "b", true))
                         assertEquals(both, updates.receive())
+
+                        assertEquals(bounds.from - 1, history.oldestPlayAt(id, bounds.until).first())
+                        assertTrue(folders.setEnabled(id, "a", false))
+                        assertEquals(bounds.from + 1, history.oldestPlayAt(id, bounds.until).first())
+                        assertEquals(null, history.oldestPlayAt(id, bounds.from - 2).first())
                     }
                 } finally {
                     observer.cancel()

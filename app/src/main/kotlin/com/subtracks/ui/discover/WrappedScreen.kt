@@ -114,7 +114,7 @@ internal fun WrappedScreen(
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                item { WrappedPeriodPicker(state.period, today, onPeriod) }
+                item { WrappedPeriodPicker(state.period, today, state.firstYear ?: today.year, onPeriod) }
                 if (content != null) {
                     item {
                         Text(
@@ -214,6 +214,7 @@ internal fun wrappedSourceLabel(
 private fun WrappedPeriodPicker(
     period: WrappedPeriod,
     today: LocalDate,
+    firstYear: Int,
     onPeriod: (WrappedPeriod) -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -237,7 +238,7 @@ private fun WrappedPeriodPicker(
                         onPeriod(WrappedPeriod.AllTime)
                     },
                 )
-                for (option in today.year downTo 1970) {
+                for (option in today.year downTo firstYear.coerceIn(1970, today.year)) {
                     DropdownMenuItem(
                         text = { Text(option.toString()) },
                         onClick = {

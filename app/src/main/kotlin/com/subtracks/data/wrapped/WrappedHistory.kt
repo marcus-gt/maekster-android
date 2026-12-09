@@ -4,10 +4,12 @@ import com.subtracks.data.listenbrainz.HistoryListen
 import com.subtracks.data.listenbrainz.ListenBrainzHistoryAccount
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -32,6 +34,23 @@ class WrappedHistory internal constructor(
     private val device: DeviceWrappedHistory,
     private val canFetch: suspend () -> Boolean,
 ) {
+    internal fun firstYear(
+        sourceId: Long,
+        now: Instant,
+        zone: ZoneId,
+        refresh: Boolean,
+    ): Flow<Int> {
+        val remote =
+            flow {
+                val configured = account()
+                emit(configured?.let { history.oldestListenAt(it, canFetch(), refresh) })
+            }.onStart { emit(null) }
+        return device.oldestPlayAt(sourceId, now.epochSecond).combine(remote) { local, oldestListen ->
+            val oldest = oldestListen?.takeIf { it in 0..now.epochSecond } ?: local ?: now.epochSecond
+            Instant.ofEpochSecond(oldest).atZone(zone).year
+        }
+    }
+
     fun plays(
         sourceId: Long,
         period: WrappedPeriod,

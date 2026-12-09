@@ -22,6 +22,11 @@ class DeviceWrappedHistory(
         return playEventDao.wrappedPlays(sourceId, bounds.from, bounds.until).distinctUntilChanged()
     }
 
+    internal fun oldestPlayAt(
+        sourceId: Long,
+        now: Long,
+    ): Flow<Long?> = playEventDao.oldestWrappedPlayAt(sourceId, now).distinctUntilChanged()
+
     fun recap(
         sourceId: Long,
         period: WrappedPeriod,

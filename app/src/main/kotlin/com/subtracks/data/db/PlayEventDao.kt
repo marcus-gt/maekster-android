@@ -32,9 +32,7 @@ interface PlayEventDao {
         FROM play_events event
         LEFT JOIN songs song ON song.sourceId = event.sourceId AND song.id = event.songId
         WHERE event.sourceId = :sourceId AND event.playedAt >= :from AND event.playedAt < :to
-          AND (song.id IS NOT NULL OR NOT EXISTS (
-            SELECT 1 FROM library_songs mirrored WHERE mirrored.sourceId = event.sourceId AND mirrored.id = event.songId
-          ))
+          AND $VISIBLE_WRAPPED_EVENT
         ORDER BY event.playedAt, event.id
         """,
     )
@@ -44,6 +42,23 @@ interface PlayEventDao {
         to: Long,
     ): Flow<List<WrappedPlay>>
 
+    @Query(
+        """
+        SELECT MIN(event.playedAt) FROM play_events event
+        LEFT JOIN songs song ON song.sourceId = event.sourceId AND song.id = event.songId
+        WHERE event.sourceId = :sourceId AND event.playedAt BETWEEN 0 AND :now
+          AND $VISIBLE_WRAPPED_EVENT
+        """,
+    )
+    fun oldestWrappedPlayAt(
+        sourceId: Long,
+        now: Long,
+    ): Flow<Long?>
+
     @Query("SELECT COUNT(*) FROM play_events WHERE sourceId = :sourceId")
     suspend fun count(sourceId: Long): Long
 }
+
+private const val VISIBLE_WRAPPED_EVENT =
+    "(song.id IS NOT NULL OR NOT EXISTS (" +
+        "SELECT 1 FROM library_songs mirrored WHERE mirrored.sourceId = event.sourceId AND mirrored.id = event.songId))"

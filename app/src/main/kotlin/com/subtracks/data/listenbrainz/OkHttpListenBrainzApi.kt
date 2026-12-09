@@ -33,14 +33,23 @@ class OkHttpListenBrainzApi(
     override suspend fun historyPage(
         account: ListenBrainzHistoryAccount,
         before: Long,
+    ): List<HistoryListen> = listens(account, "max_ts", before, ListenBrainzApi.MAX_LISTENS_PER_REQUEST)
+
+    override suspend fun oldestListen(account: ListenBrainzHistoryAccount): HistoryListen? = listens(account, "min_ts", 0, 1).firstOrNull()
+
+    private suspend fun listens(
+        account: ListenBrainzHistoryAccount,
+        bound: String,
+        timestamp: Long,
+        count: Int,
     ): List<HistoryListen> {
         val url =
             endpoint(account.root, "1/user")
                 .newBuilder()
                 .addPathSegment(account.username)
                 .addPathSegment("listens")
-                .addQueryParameter("max_ts", before.toString())
-                .addQueryParameter("count", ListenBrainzApi.MAX_LISTENS_PER_REQUEST.toString())
+                .addQueryParameter(bound, timestamp.toString())
+                .addQueryParameter("count", count.toString())
                 .build()
         val request =
             Request

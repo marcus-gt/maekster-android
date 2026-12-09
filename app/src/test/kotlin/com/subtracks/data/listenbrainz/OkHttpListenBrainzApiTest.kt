@@ -73,6 +73,21 @@ class OkHttpListenBrainzApiTest {
     }
 
     @Test
+    fun oldestListenUsesOnePublicListenFromTheEpoch() {
+        server.enqueue(MockResponse().setBody("""{"payload":{"listens":[]}}"""))
+
+        assertNull(runBlocking { api.oldestListen(ListenBrainzHistoryAccount(root, "listener")) })
+
+        val request = server.takeRequest()
+        val url = checkNotNull(request.requestUrl)
+        assertEquals("/1/user/listener/listens", url.encodedPath)
+        assertEquals("0", url.queryParameter("min_ts"))
+        assertEquals("1", url.queryParameter("count"))
+        assertNull(url.queryParameter("max_ts"))
+        assertNull(request.getHeader("Authorization"))
+    }
+
+    @Test
     fun anInvalidTokenIsAResultNotAnError() {
         server.enqueue(MockResponse().setBody("""{"code":200,"valid":false}"""))
         server.enqueue(MockResponse().setResponseCode(401))

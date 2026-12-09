@@ -88,6 +88,7 @@ class WrappedScreenTest {
         rule.onNodeWithText("Full year").performClick()
         rule.runOnIdle { assertEquals(WrappedPeriod.Year(2026), selected) }
         rule.onNodeWithText("2026").performClick()
+        rule.onNodeWithText("2025").assertDoesNotExist()
         rule.onNodeWithText("All Time").performClick()
         rule.onNodeWithText("Full year").assertDoesNotExist()
         rule.onNodeWithContentDescription("Refresh listening recap").performClick()
@@ -95,6 +96,27 @@ class WrappedScreenTest {
             assertEquals(WrappedPeriod.AllTime, selected)
             assertEquals(1, refreshes)
         }
+    }
+
+    @Test fun yearMenuOffersHistoryBackToTheFirstYear() {
+        var selected by mutableStateOf<WrappedPeriod>(month)
+        rule.setContent {
+            MaeksterTheme {
+                WrappedScreen(
+                    WrappedUiState(selected, loading = false, firstYear = 2024),
+                    today,
+                    onBack = {},
+                    onPeriod = { selected = it },
+                    onRefresh = {},
+                )
+            }
+        }
+
+        rule.onNodeWithText("2026").performClick()
+        rule.onNodeWithText("2023").assertDoesNotExist()
+        rule.onNodeWithText("2024").performClick()
+        rule.runOnIdle { assertEquals(WrappedPeriod.Year(2024), selected) }
+        rule.onNodeWithText("Dec").assertExists()
     }
 
     @Test fun sourceCaptionTracksHistoryOrigin() {
