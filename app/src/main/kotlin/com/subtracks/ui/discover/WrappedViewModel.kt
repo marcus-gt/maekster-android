@@ -27,6 +27,7 @@ import com.subtracks.data.wrapped.wrappedArtistTimeline
 import com.subtracks.data.wrapped.wrappedMoodProfile
 import com.subtracks.data.wrapped.wrappedMoodTrackIds
 import com.subtracks.data.wrapped.wrappedPlaysChart
+import com.subtracks.data.wrapped.wrappedRadioSeedIds
 import com.subtracks.data.wrapped.wrappedRadioTracks
 import com.subtracks.data.wrapped.wrappedSoundtrack
 import com.subtracks.playback.PlaybackController
@@ -184,7 +185,14 @@ internal class WrappedViewModel(
                 if (tracks.isEmpty()) {
                     showMessage(UiMessage(R.string.wrapped_radio_empty))
                 } else {
-                    playback.playMix(sourceId, tracks, QueueCollection.WrappedRadio)
+                    val seedIds =
+                        withContext(Dispatchers.Default) {
+                            wrappedRadioSeedIds(content.radioPlayCounts) { ids ->
+                                mixes.existing(sourceId, ids, downloadedOnly = false).map { it.id }.toSet()
+                            }
+                        }
+                    if (sources.activeSource.value != sourceId || playback.currentPlaybackIntent() != playbackIntent) return@launch
+                    playback.playMix(sourceId, tracks, QueueCollection.WrappedRadio, QueueCollection.wrappedRadioLabel(seedIds))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

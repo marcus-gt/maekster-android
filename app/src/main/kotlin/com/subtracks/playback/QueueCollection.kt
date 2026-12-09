@@ -5,6 +5,9 @@ import androidx.annotation.StringRes
 import com.subtracks.R
 import com.subtracks.data.audiomuse.RadioMood
 import com.subtracks.data.model.QueueKind
+import com.subtracks.data.wrapped.WRAPPED_RADIO_SEED_LIMIT
+import org.json.JSONArray
+import org.json.JSONException
 
 /**
  * Queues named by what they are rather than by one album or playlist. [kind] maps a single-entry queue to its
@@ -38,10 +41,26 @@ internal enum class QueueCollection(
     ;
 
     companion object {
+        private val wrappedRadioSeedPrefix = WrappedRadio.storedLabel + "["
+
+        fun wrappedRadioLabel(seedIds: List<String>): String = WrappedRadio.storedLabel + JSONArray(seedIds).toString()
+
+        fun wrappedRadioSeeds(label: String?): List<String> {
+            if (label?.startsWith(wrappedRadioSeedPrefix) != true) return emptyList()
+            return try {
+                val seeds = JSONArray(label.removePrefix(WrappedRadio.storedLabel))
+                (0 until minOf(seeds.length(), WRAPPED_RADIO_SEED_LIMIT)).mapNotNull { seeds.opt(it) as? String }
+            } catch (_: JSONException) {
+                emptyList()
+            }
+        }
+
         fun forKind(kind: QueueKind): QueueCollection? = entries.firstOrNull { it.kind == kind }
 
         fun fromStored(label: String): QueueCollection? =
-            entries.firstOrNull { it.storedLabel == label } ?: ArtistRadio.takeIf { label.startsWith(it.storedLabel) }
+            entries.firstOrNull { it.storedLabel == label }
+                ?: ArtistRadio.takeIf { label.startsWith(it.storedLabel) }
+                ?: WrappedRadio.takeIf { label.startsWith(wrappedRadioSeedPrefix) }
 
         /** The stored label for [artistName]'s radio, read back as "<artist> radio" by [displayName]. */
         fun artistRadioLabel(artistName: String?): String = ArtistRadio.storedLabel + artistName.orEmpty().trim()

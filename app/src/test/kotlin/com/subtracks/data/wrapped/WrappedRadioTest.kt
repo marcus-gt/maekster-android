@@ -20,6 +20,17 @@ class WrappedRadioTest {
             assertTrue("Favorite was first only $favoriteFirst times", favoriteFirst > 85)
         }
 
+    @Test fun seedsAreTheTenMostPlayedVisibleTracks() =
+        runTest {
+            val history = (1..120).associate { "s$it" to it }
+            val seeds =
+                wrappedRadioSeedIds(history) { batch ->
+                    assertTrue(batch.size <= 100)
+                    batch.filter { it.removePrefix("s").toInt() <= 20 }.toSet()
+                }
+            assertEquals((20 downTo 11).map { "s$it" }, seeds)
+        }
+
     @Test fun skipsUnavailableTracksAndCapsTheQueueAfterFiltering() =
         runTest {
             val history = (0..499).associate { it.toString() to 1 }
