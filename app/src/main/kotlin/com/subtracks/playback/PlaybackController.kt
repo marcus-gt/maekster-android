@@ -50,6 +50,9 @@ data class QueueItem(
     val albumContext: Boolean = false,
     val artists: List<ArtistRef> = emptyList(),
     val albumId: String? = null,
+    val sourceId: Long? = null,
+    val libraryId: String? = null,
+    val artistId: String? = null,
 )
 
 data class QueueContext(

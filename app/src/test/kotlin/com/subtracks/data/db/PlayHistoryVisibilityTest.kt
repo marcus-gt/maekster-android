@@ -28,8 +28,8 @@ class PlayHistoryVisibilityTest {
                         Song(sourceId, "hidden", null, null, "Hidden", null, null, 180, null, null, null, libraryId = "b"),
                     ),
                 )
-                library.recordPlay(sourceId, "visible", 10)
-                library.recordPlay(sourceId, "hidden", 20)
+                library.insertPlayEvent(sourceId, "visible", 10)
+                library.insertPlayEvent(sourceId, "hidden", 20)
                 folders.setEnabled(sourceId, "b", false)
 
                 db.useWriterConnection { connection ->

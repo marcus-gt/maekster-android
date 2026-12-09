@@ -16,6 +16,7 @@ import com.subtracks.UiMessage
 import com.subtracks.data.model.ArtistRef
 import com.subtracks.data.model.ArtistRefsCodec
 import com.subtracks.data.model.AudioEncoding
+import com.subtracks.data.model.PlayEvent
 import com.subtracks.data.repo.DownloadRepository
 import com.subtracks.data.repo.SourceRepository
 import com.subtracks.log.Log
@@ -237,6 +238,9 @@ class Media3PlayerHandle(
             artist = mediaItem.mediaMetadata.artist?.toString(),
             album = mediaItem.mediaMetadata.albumTitle?.toString(),
             albumId = mediaItem.mediaMetadata.extras?.getString(EXTRA_ALBUM_ID),
+            sourceId = mediaItem.historySourceId(),
+            libraryId = mediaItem.mediaMetadata.extras?.getString(EXTRA_LIBRARY_ID),
+            artistId = mediaItem.mediaMetadata.extras?.getString(EXTRA_ARTIST_ID),
             artists = mediaItem.artistRefs(),
             coverArtId = mediaItem.mediaMetadata.extras?.getString(EXTRA_COVER_ART_ID),
             durationMs =
@@ -266,6 +270,33 @@ private const val EXTRA_COVER_ART_ID = "coverArtId"
 private const val EXTRA_ARTISTS = "artists"
 private const val EXTRA_ALBUM_ID = "albumId"
 private const val EXTRA_DURATION_MS = "durationMs"
+private const val EXTRA_SOURCE_ID = "sourceId"
+private const val EXTRA_LIBRARY_ID = "libraryId"
+private const val EXTRA_ARTIST_ID = "artistId"
+
+private fun MediaItem.historySourceId(): Long? =
+    mediaMetadata.extras
+        ?.takeIf { it.containsKey(EXTRA_SOURCE_ID) }
+        ?.getLong(EXTRA_SOURCE_ID)
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun MediaItem.playHistorySnapshot(startedAtMs: Long): PlayEvent? {
+    val sourceId = historySourceId() ?: return null
+    val metadata = mediaMetadata
+    return PlayEvent(
+        sourceId = sourceId,
+        songId = mediaId,
+        playedAt = startedAtMs / 1000,
+        title = metadata.title?.toString().orEmpty(),
+        artist = metadata.artist?.toString(),
+        album = metadata.albumTitle?.toString(),
+        durationMs = metadata.durationMs?.takeIf { it > 0 },
+        libraryId = metadata.extras?.getString(EXTRA_LIBRARY_ID),
+        artistId = metadata.extras?.getString(EXTRA_ARTIST_ID),
+        albumId = metadata.extras?.getString(EXTRA_ALBUM_ID),
+    )
+}
+
 private const val EXTRA_REPLAY_GAIN_TRACK_GAIN = "replayGainTrackGain"
 private const val EXTRA_REPLAY_GAIN_ALBUM_GAIN = "replayGainAlbumGain"
 private const val EXTRA_REPLAY_GAIN_TRACK_PEAK = "replayGainTrackPeak"
@@ -313,6 +344,9 @@ internal fun queueMediaItem(
                 Bundle().apply {
                     putString(EXTRA_COVER_ART_ID, item.coverArtId)
                     putString(EXTRA_ALBUM_ID, item.albumId)
+                    item.sourceId?.let { putLong(EXTRA_SOURCE_ID, it) }
+                    putString(EXTRA_LIBRARY_ID, item.libraryId)
+                    putString(EXTRA_ARTIST_ID, item.artistId)
                     putString(EXTRA_ARTISTS, ArtistRefsCodec.encode(item.artists))
                     item.durationMs?.let { putLong(EXTRA_DURATION_MS, it) }
                     putGain(EXTRA_REPLAY_GAIN_TRACK_GAIN, item.replayGain.trackGain)

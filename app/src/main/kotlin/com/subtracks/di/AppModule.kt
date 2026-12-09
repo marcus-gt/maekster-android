@@ -284,7 +284,7 @@ fun appModule(
             sink = get(),
             enabled = get<UserPreferences>().scrobbling(),
             scope = get(),
-            recordPlay = get<LibraryRepository>()::recordPlay,
+            recordPlay = get<LibraryRepository>()::bumpPlayCounts,
             listens = get<ListenBrainzRepository>(),
         ).also {
             it.attach(playback.state, playback.positionMs)

@@ -1642,7 +1642,7 @@ class SyncServiceTest {
             assertEquals(3L, db.libraryDao().artistOnce(1, "a2")!!.playCount)
             assertEquals(100L, db.libraryDao().artistOnce(1, "a2")!!.played)
 
-            db.libraryDao().recordPlay(1, "s1", 500)
+            db.libraryDao().bumpPlayCounts(1, "s1", 500)
 
             assertEquals(4L, db.libraryDao().artistOnce(1, "a1")!!.playCount)
             assertEquals(4L, db.libraryDao().artistOnce(1, "a2")!!.playCount)
@@ -1769,7 +1769,7 @@ class SyncServiceTest {
             assertEquals(2L, guest.playCount)
             assertEquals(50L, guest.played)
 
-            db.libraryDao().recordPlay(1, "s1", 300)
+            db.libraryDao().bumpPlayCounts(1, "s1", 300)
 
             assertEquals(3L, db.libraryDao().artistOnce(1, "a2")!!.playCount)
             assertEquals(300L, db.libraryDao().artistOnce(1, "a2")!!.played)

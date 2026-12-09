@@ -8,6 +8,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtracks.data.db.createTestDatabase
+import com.subtracks.data.model.Song
+import com.subtracks.data.model.Source
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,7 +23,7 @@ import org.junit.runner.RunWith
 class PlaybackOccurrenceTrackerTest {
     private val plays = mutableListOf<PlaybackOccurrence>()
     private val tracker = PlaybackOccurrenceTracker({ 42L }, plays::add)
-    private val item = MediaItem.Builder().setMediaId("song").build()
+    private var item = MediaItem.Builder().setMediaId("song").build()
     private var position = 0L
     private var playing = true
     private var simulatedState = Player.STATE_READY
@@ -87,6 +93,68 @@ class PlaybackOccurrenceTrackerTest {
         assertEquals(listOf(30_000L, 31_000L, 31_000L), plays.map { it.listenedMs })
         assertEquals(listOf(item, item, item), plays.map { it.mediaItem })
     }
+
+    @Test
+    fun measuredHistoryIsIndependentOfScrobblingAndKeepsTheQueuedSource() =
+        runTest {
+            val db = createTestDatabase()
+            try {
+                val sourceId =
+                    db.sourcesDao().insertSource(
+                        Source(name = "original", address = "http://original", isActive = false, createdAt = 0),
+                    )
+                val other =
+                    db.sourcesDao().insertSource(
+                        Source(name = "current", address = "http://current", isActive = true, createdAt = 0),
+                    )
+                val song = Song(sourceId, "song", null, "artist", "Song", "Album", "Artist", 180, null, null, null, libraryId = "folder")
+                val library = db.libraryDao()
+                library.upsertSongs(listOf(song, song.copy(sourceId = other, title = "Other")))
+                val queueItem =
+                    QueueItem(
+                        song.id,
+                        song.title,
+                        song.artist,
+                        song.album,
+                        null,
+                        durationMs = 180_000,
+                        sourceId = sourceId,
+                        libraryId = song.libraryId,
+                        artistId = song.artistId,
+                    )
+                item = queueMediaItem(queueItem, local = "file:///song.mp3", stream = null, transcode = false)
+                val recorder = PlaybackHistoryRecorder(db.playEventDao(), this) { 42_000L }
+                val submissions = mutableListOf<Scrobble.Submission>()
+                for ((seconds, scrobbling) in listOf(40 to true, 95 to true, 40 to false)) {
+                    val policy = ScrobblePolicy { 42_000L }
+                    repeat(seconds + 1) { second ->
+                        position = second * 1_000L
+                        player.refresh()
+                        recorder.tracker.sample(player)
+                        if (scrobbling) {
+                            val event = policy.advance(queueItem, 180_000, true, position)
+                            if (event is Scrobble.Submission) {
+                                submissions += event
+                                library.bumpPlayCounts(sourceId, event.songId, event.time / 1_000)
+                            }
+                        }
+                    }
+                    recorder.tracker.finish()
+                }
+
+                coroutineContext[Job]!!.children.toList().joinAll()
+                val events = db.playEventDao()
+                val history = events.between(sourceId, 0, 100)
+                assertEquals(listOf(40_000L, 40_000L, 95_000L), history.map { it.listenedMs }.sortedBy { it })
+                assertEquals(listOf("folder"), history.map { it.libraryId }.distinct())
+                assertEquals(listOf("artist"), history.map { it.artistId }.distinct())
+                assertEquals(0L, events.count(other))
+                assertEquals(listOf(Scrobble.Submission("song", 42_000L)), submissions)
+                assertEquals(1L, library.songOnce(sourceId, "song")?.playCount)
+            } finally {
+                db.close()
+            }
+        }
 
     private fun playSeconds(seconds: Int) {
         sample()

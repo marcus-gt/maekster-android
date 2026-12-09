@@ -287,12 +287,12 @@ class LibraryVisibilityTest {
                 val today = LocalDate.of(2026, 1, 1)
                 val zone = ZoneOffset.UTC
                 val bounds = year.bounds(today, zone)
-                dao.recordPlay(id, "a", bounds.from - 1)
-                dao.recordPlay(id, "a", bounds.from)
-                dao.recordPlay(id, "b", bounds.from + 1)
-                dao.recordPlay(id, "pruned", bounds.from + 2)
-                dao.recordPlay(id, "b", bounds.until)
-                dao.recordPlay(other, "b", bounds.from - 2)
+                dao.insertPlayEvent(id, "a", bounds.from - 1)
+                dao.insertPlayEvent(id, "a", bounds.from)
+                dao.insertPlayEvent(id, "b", bounds.from + 1)
+                dao.insertPlayEvent(id, "pruned", bounds.from + 2)
+                dao.insertPlayEvent(id, "b", bounds.until)
+                dao.insertPlayEvent(other, "b", bounds.from - 2)
                 dao.deleteSongs(id, listOf("pruned"))
 
                 val history = DeviceWrappedHistory(db.playEventDao())

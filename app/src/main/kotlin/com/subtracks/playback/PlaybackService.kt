@@ -34,6 +34,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.subtracks.MainActivity
 import com.subtracks.R
 import com.subtracks.UserAgent
+import com.subtracks.data.db.SubtracksDatabase
 import com.subtracks.data.net.ServerHeaders
 import com.subtracks.data.prefs.UserPreferences
 import com.subtracks.data.repo.LibraryRepository
@@ -45,7 +46,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import org.koin.core.context.GlobalContext
@@ -55,6 +58,8 @@ import java.io.File
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var artworkLoader: CoverArtBitmapLoader? = null
+    private var historyTracker: PlaybackOccurrenceTracker? = null
+    private var historySampling: Job? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var sourceRepository: SourceRepository? = null
@@ -135,7 +140,12 @@ class PlaybackService : MediaSessionService() {
                             ),
                         ),
                 ).build()
-        exoPlayer.addListener(
+        val player = KnownDurationPlayer(exoPlayer)
+        val koin = GlobalContext.get()
+        val history = PlaybackHistoryRecorder(koin.get<SubtracksDatabase>().playEventDao(), koin.get()).tracker
+        historyTracker = history
+        player.addListener(history)
+        player.addListener(
             object : Player.Listener {
                 override fun onMediaItemTransition(
                     mediaItem: MediaItem?,
@@ -143,9 +153,23 @@ class PlaybackService : MediaSessionService() {
                 ) {
                     observeStar(mediaItem?.mediaId)
                 }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    historySampling?.cancel()
+                    historySampling =
+                        if (isPlaying) {
+                            scope.launch {
+                                while (isActive) {
+                                    delay(1_000)
+                                    history.sample(player)
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                }
             },
         )
-        val player = KnownDurationPlayer(exoPlayer)
         val loader =
             CoverArtBitmapLoader(
                 applicationContext,
@@ -178,12 +202,9 @@ class PlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onTaskRemoved(rootIntent: Intent?) {
         Log.i("playback", "task removed: pausing and stopping")
+        session?.player?.let { historyTracker?.sample(it) }
         pauseAllPlayersAndStopSelf()
-        session?.run {
-            player.release()
-            release()
-        }
-        session = null
+        releaseSession()
     }
 
     private fun observeStar(songId: String?) {
@@ -234,15 +255,26 @@ class PlaybackService : MediaSessionService() {
                 response
             }.build()
 
-    override fun onDestroy() {
-        scope.cancel()
-        artworkLoader?.shutdown()
-        artworkLoader = null
+    private fun releaseSession() {
+        historySampling?.cancel()
         session?.run {
+            historyTracker?.let {
+                it.sample(player)
+                it.finish()
+                player.removeListener(it)
+            }
             player.release()
             release()
         }
+        historyTracker = null
         session = null
+    }
+
+    override fun onDestroy() {
+        releaseSession()
+        scope.cancel()
+        artworkLoader?.shutdown()
+        artworkLoader = null
         super.onDestroy()
     }
 }

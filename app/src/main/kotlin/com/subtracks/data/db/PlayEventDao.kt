@@ -1,14 +1,23 @@
 package com.subtracks.data.db
 
 import androidx.room3.Dao
+import androidx.room3.Insert
 import androidx.room3.Query
 import com.subtracks.data.model.PlayEvent
 import com.subtracks.data.wrapped.WrappedPlay
 import kotlinx.coroutines.flow.Flow
 
-/** Reads the local play history; plays are written by [LibraryDao.recordPlay]. */
 @Dao
 interface PlayEventDao {
+    @Insert
+    suspend fun insert(event: PlayEvent)
+
+    @Query("SELECT genre FROM song_genres WHERE sourceId = :sourceId AND songId = :songId ORDER BY position LIMIT 1")
+    suspend fun firstGenre(
+        sourceId: Long,
+        songId: String,
+    ): String?
+
     /** Plays on [sourceId] in [from, to) epoch seconds, oldest first. */
     @Query(
         "SELECT * FROM play_events WHERE sourceId = :sourceId AND playedAt >= :from AND playedAt < :to " +

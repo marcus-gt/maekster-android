@@ -16,6 +16,7 @@ internal data class PlaybackOccurrence(
 internal class PlaybackOccurrenceTracker(
     private val nowMs: () -> Long,
     private val onOccurrence: (PlaybackOccurrence) -> Unit,
+    private val onStart: (MediaItem, Long) -> Unit = { _, _ -> },
 ) : Player.Listener {
     private var item: MediaItem? = null
     private var startedAtMs = 0L
@@ -31,6 +32,7 @@ internal class PlaybackOccurrenceTracker(
         if (item == null) {
             item = currentItem
             startedAtMs = nowMs()
+            onStart(currentItem, startedAtMs)
         }
         advanceTo(player.currentPosition)
     }

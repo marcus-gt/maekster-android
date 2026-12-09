@@ -401,7 +401,7 @@ interface LibraryDao {
         populateArtistLibraries(sourceId)
     }
 
-    /** Snapshots a play of a mirrored song into `play_events`; an unknown song records nothing. */
+    /** Seeds a legacy, duration-only history row in database tests. */
     @Query(
         "INSERT INTO play_events (sourceId, songId, playedAt, title, artist, album, durationMs) " +
             "SELECT sourceId, id, :at, title, artist, album, " +
@@ -462,14 +462,13 @@ interface LibraryDao {
     ): List<String>
 
     // Counted locally when a scrobble is submitted, so the play sorts move before the next sync; the
-    // sync then overwrites with the server's own number. The play is also kept as a local event.
+    // sync then overwrites with the server's own number.
     @Transaction
-    suspend fun recordPlay(
+    suspend fun bumpPlayCounts(
         sourceId: Long,
         songId: String,
         at: Long,
     ) {
-        insertPlayEvent(sourceId, songId, at)
         bumpSongPlay(sourceId, songId, at)
         val albumId = albumIdForSong(sourceId, songId)
         if (albumId != null) bumpAlbumPlay(sourceId, albumId, at)

@@ -575,12 +575,12 @@ class LibraryRepository(
         songId: String,
     ): Flow<List<String>> = db.libraryDao().songGenres(sourceId, songId)
 
-    suspend fun recordPlay(
+    suspend fun bumpPlayCounts(
         songId: String,
         at: Long,
     ) {
         val sourceId = sourceRepository.activeSourceIdOnce() ?: return
-        db.libraryDao().recordPlay(sourceId, songId, at)
+        db.libraryDao().bumpPlayCounts(sourceId, songId, at)
     }
 
     fun artistAlbums(
