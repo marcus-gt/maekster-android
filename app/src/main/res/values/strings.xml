@@ -432,6 +432,11 @@
     <string name="wrapped_unmute_story">Unmute story</string>
     <string name="wrapped_story_title">%1$s Wrapped</string>
     <string name="wrapped_story_summary">Your %1$d in music</string>
+    <string name="wrapped_share_story">Share Wrapped</string>
+    <string name="wrapped_share_heading">Wrapped</string>
+    <string name="wrapped_share_top_artist">Top artist</string>
+    <string name="wrapped_share_top_genre">Top genre</string>
+    <string name="wrapped_share_failed">Couldn\'t share Wrapped</string>
     <string name="wrapped_story_progress">Slide %1$d of %2$d</string>
     <string name="wrapped_previous_slide">Previous</string>
     <string name="wrapped_next_slide">Next</string>

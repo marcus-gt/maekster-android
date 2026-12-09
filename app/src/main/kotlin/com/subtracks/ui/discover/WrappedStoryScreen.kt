@@ -1,5 +1,7 @@
 package com.subtracks.ui.discover
 
+import android.content.ActivityNotFoundException
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,13 +73,17 @@ import com.subtracks.data.repo.DownloadRepository
 import com.subtracks.data.repo.SourceRepository
 import com.subtracks.data.wrapped.StorySlide
 import com.subtracks.data.wrapped.WrappedRank
+import com.subtracks.data.wrapped.WrappedRecap
 import com.subtracks.playback.WrappedPreviewPlayer
 import com.subtracks.playback.WrappedPreviewState
 import com.subtracks.ui.components.CoverArt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
+import java.io.IOException
 
 @Composable
 internal fun WrappedStoryRoute(
@@ -85,13 +92,16 @@ internal fun WrappedStoryRoute(
     viewModel: WrappedViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current.applicationContext
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val scope = rememberCoroutineScope()
+    var sharing by remember { mutableStateOf(false) }
     val sources = koinInject<SourceRepository>()
     val downloads = koinInject<DownloadRepository>()
     val http = koinInject<OkHttpClient>()
     val audio =
-        remember(context, sources, downloads, http) {
-            WrappedPreviewPlayer(context, http) { preview ->
+        remember(appContext, sources, downloads, http) {
+            WrappedPreviewPlayer(appContext, http) { preview ->
                 if (sources.activeSource.value != preview.sourceId) {
                     null
                 } else {
@@ -107,7 +117,31 @@ internal fun WrappedStoryRoute(
     DisposableEffect(audio) {
         onDispose(audio::close)
     }
-    WrappedStoryScreen(year, state, onClose, viewModel::refresh, audio::update)
+    WrappedStoryScreen(
+        year,
+        state,
+        onClose,
+        viewModel::refresh,
+        audio::update,
+        sharing = sharing,
+        onShare = { recap ->
+            if (!sharing) {
+                sharing = true
+                scope.launch {
+                    try {
+                        val chooser = withContext(Dispatchers.IO) { createWrappedShareIntent(appContext, year, recap) }
+                        context.startActivity(chooser)
+                    } catch (_: IOException) {
+                        Toast.makeText(context, R.string.wrapped_share_failed, Toast.LENGTH_SHORT).show()
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, R.string.wrapped_share_failed, Toast.LENGTH_SHORT).show()
+                    } finally {
+                        sharing = false
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -117,6 +151,8 @@ internal fun WrappedStoryScreen(
     onClose: () -> Unit,
     onRetry: () -> Unit,
     onPreviewChanged: (WrappedPreviewState) -> Unit = {},
+    sharing: Boolean = false,
+    onShare: (WrappedRecap) -> Unit = {},
 ) {
     val content = state.content
     val pager = rememberPagerState { StorySlide.entries.size }
@@ -235,6 +271,11 @@ internal fun WrappedStoryScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         StoryPage(StorySlide.entries[index], year, content)
+                        if (index == StorySlide.entries.lastIndex) {
+                            Button(enabled = !sharing, onClick = { onShare(content.recap) }) {
+                                Text(stringResource(R.string.wrapped_share_story))
+                            }
+                        }
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

@@ -1,5 +1,8 @@
 package com.subtracks.ui.discover
 
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -17,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -118,6 +122,7 @@ class WrappedScreenTest {
     @Test fun storyPagesUseYearlyHistoryAndCanBeClosed() {
         val year = WrappedPeriod.Year(today.year)
         val content = storyContent(year)
+        var chooser: Intent? = null
         var closed = false
         rule.mainClock.autoAdvance = false
         rule.setContent {
@@ -127,10 +132,15 @@ class WrappedScreenTest {
                     WrappedUiState(year, loading = false, content = content),
                     onClose = { closed = true },
                     onRetry = {},
+                    onShare = { recap ->
+                        assertEquals(content.recap, recap)
+                        chooser = createWrappedShareIntent(rule.activity, today.year, recap)
+                    },
                 )
             }
         }
         rule.onNodeWithText("2026 Wrapped").assertIsDisplayed()
+        rule.onNodeWithText("Share Wrapped").assertDoesNotExist()
         rule.onNodeWithText("Next").performClick()
         rule.mainClock.advanceTimeBy(1_000)
         rule.onNodeWithText("Minutes listened").assertIsDisplayed()
@@ -143,6 +153,25 @@ class WrappedScreenTest {
                 rule.mainClock.advanceTimeBy(1_000)
                 rule.onNodeWithText(title).assertIsDisplayed()
             }
+        rule.onNodeWithText("Share Wrapped").assertIsDisplayed().performClick()
+        rule.runOnIdle {
+            val share = requireNotNull(chooser)
+            assertEquals(Intent.ACTION_CHOOSER, share.action)
+            val send = requireNotNull(IntentCompat.getParcelableExtra(share, Intent.EXTRA_INTENT, Intent::class.java))
+            assertEquals(Intent.ACTION_SEND, send.action)
+            assertEquals("image/png", send.type)
+            assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val uri = requireNotNull(IntentCompat.getParcelableExtra(send, Intent.EXTRA_STREAM, Uri::class.java))
+            assertEquals("content", uri.scheme)
+            assertEquals(uri, send.clipData?.getItemAt(0)?.uri)
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            rule.activity.contentResolver
+                .openInputStream(uri)
+                .use { BitmapFactory.decodeStream(it, null, options) }
+            assertEquals("image/png", options.outMimeType)
+            assertEquals(1080, options.outWidth)
+            assertEquals(1920, options.outHeight)
+        }
         rule.onNodeWithText("Close").performClick()
         rule.runOnIdle { assertEquals(true, closed) }
     }
