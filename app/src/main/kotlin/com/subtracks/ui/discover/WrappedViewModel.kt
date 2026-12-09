@@ -85,7 +85,7 @@ internal class WrappedViewModel(
     private val zone = ZoneId.systemDefault()
     val today: LocalDate get() = LocalDate.now(zone)
     private val initialPeriod = WrappedPeriod.Month(YearMonth.from(today))
-    private val period = savedState.getStateFlow("wrappedPeriod", initialPeriod.toStringKey())
+    private val period = savedState.getStateFlow<String?>("wrappedPeriod", null)
     private val refreshes = Channel<Unit>(Channel.CONFLATED)
     private val activeLibraries =
         sources.activeSource.flatMapLatest { id ->
@@ -99,8 +99,15 @@ internal class WrappedViewModel(
             }
         }
 
+    private val activeSource = combine(activeLibraries, online.distinctUntilChanged()) { active, _ -> active }
+
+    val firstYear =
+        activeSource.flatMapLatest { active ->
+            if (active == null) flowOf(today.year) else firstYear(active.first, refresh = false)
+        }
+
     val state =
-        combine(period, activeLibraries, online.distinctUntilChanged()) { key, active, _ -> key.toWrappedPeriod() to active?.first }
+        combine(period, activeSource) { key, active -> (key ?: initialPeriod.toStringKey()).toWrappedPeriod() to active?.first }
             .flatMapLatest { (selected, sourceId) ->
                 if (sourceId == null) {
                     flowOf(WrappedUiState(selected, loading = false))
@@ -110,7 +117,7 @@ internal class WrappedViewModel(
                         .map { true }
                         .onStart { emit(false) }
                         .flatMapLatest { refresh ->
-                            val years = history.firstYear(sourceId, Instant.now(), zone, refresh).catch { emit(today.year) }
+                            val years = firstYear(sourceId, refresh)
                             load(sourceId, selected, refresh).combine(years) { recap, firstYear ->
                                 recap.copy(firstYear = firstYear)
                             }
@@ -119,8 +126,13 @@ internal class WrappedViewModel(
             }.stateIn(
                 viewModelScope,
                 SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0),
-                WrappedUiState(period.value.toWrappedPeriod()),
+                WrappedUiState(period.value?.toWrappedPeriod() ?: initialPeriod),
             )
+
+    private fun firstYear(
+        sourceId: Long,
+        refresh: Boolean,
+    ): Flow<Int> = history.firstYear(sourceId, Instant.now(), zone, refresh).catch { emit(today.year) }
 
     fun select(period: WrappedPeriod) {
         savedState["wrappedPeriod"] = period.toStringKey()
@@ -247,6 +259,11 @@ internal fun String.toWrappedPeriod(): WrappedPeriod =
         length == 4 -> WrappedPeriod.Year(toInt())
         else -> WrappedPeriod.Month(YearMonth.parse(this))
     }
+
+internal fun wrappedYears(
+    firstYear: Int,
+    today: LocalDate,
+): IntProgression = today.year downTo firstYear.coerceIn(1970, today.year)
 
 internal fun wrappedPeriods(
     year: Int,

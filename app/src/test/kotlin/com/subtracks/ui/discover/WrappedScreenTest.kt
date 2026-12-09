@@ -68,6 +68,33 @@ class WrappedScreenTest {
         rule.runOnIdle { assertEquals(true, opened) }
     }
 
+    @Test fun yearIndexOpensHistoricalRecapsAndCurrentListeningStats() {
+        val selected = mutableListOf<WrappedPeriod>()
+        var statsOpened = false
+        rule.setContent {
+            MaeksterTheme {
+                WrappedYearsScreen(
+                    firstYear = 2024,
+                    today = today,
+                    onBack = {},
+                    onPeriod = { selected += it },
+                    onStats = { statsOpened = true },
+                )
+            }
+        }
+
+        rule.onNodeWithText("2027").assertDoesNotExist()
+        rule.onNodeWithText("2023").assertDoesNotExist()
+        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_years.png")
+        rule.onNodeWithText("All Time").performClick()
+        rule.onNodeWithText("2024").performClick()
+        rule.onNodeWithText("View listening stats").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(WrappedPeriod.AllTime, WrappedPeriod.Year(2024)), selected)
+            assertEquals(true, statsOpened)
+        }
+    }
+
     @Test fun periodControlsAndRefreshRemainAvailableForEmptyHistory() {
         var selected by mutableStateOf<WrappedPeriod>(month)
         var refreshes = 0

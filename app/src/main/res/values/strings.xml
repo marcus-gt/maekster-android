@@ -425,6 +425,7 @@
     <string name="wrapped_title">Wrapped</string>
     <string name="wrapped_discover_description">Your listening recap</string>
     <string name="wrapped_all_time">All Time</string>
+    <string name="wrapped_listening_stats">View listening stats</string>
     <string name="wrapped_full_year">Full year</string>
     <string name="wrapped_refresh">Refresh listening recap</string>
     <string name="wrapped_retry">Try again</string>

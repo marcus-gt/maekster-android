@@ -165,6 +165,8 @@ private object Routes {
     const val FAVORITES = "favorites"
     const val COLLECTION = "collection/{kind}/{name}?mode={mode}&style={style}"
     const val WRAPPED = "wrapped"
+    const val WRAPPED_STATS = "wrapped/recap"
+    const val WRAPPED_RECAP = "$WRAPPED_STATS?wrappedPeriod={wrappedPeriod}"
     const val SETTINGS = "settings"
     const val SETTINGS_PAGE = "settings/{page}"
     const val DOWNLOADS = "downloads"
@@ -514,6 +516,28 @@ private fun MainNavigation() {
                                 )
                             }
                             composable(Routes.WRAPPED) {
+                                com.subtracks.ui.discover.WrappedYearsRoute(
+                                    onBack = { navController.popBackStack() },
+                                    onPeriod = {
+                                        navController.navigate("${Routes.WRAPPED_STATS}?wrappedPeriod=$it") {
+                                            launchSingleTop =
+                                                true
+                                        }
+                                    },
+                                    onStats = { navController.navigate(Routes.WRAPPED_STATS) { launchSingleTop = true } },
+                                )
+                            }
+                            composable(
+                                route = Routes.WRAPPED_RECAP,
+                                arguments =
+                                    listOf(
+                                        navArgument("wrappedPeriod") {
+                                            type = NavType.StringType
+                                            nullable = true
+                                            defaultValue = null
+                                        },
+                                    ),
+                            ) {
                                 com.subtracks.ui.discover
                                     .WrappedRoute(onBack = { navController.popBackStack() })
                             }

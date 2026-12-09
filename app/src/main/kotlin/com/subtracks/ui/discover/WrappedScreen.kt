@@ -238,7 +238,7 @@ private fun WrappedPeriodPicker(
                         onPeriod(WrappedPeriod.AllTime)
                     },
                 )
-                for (option in today.year downTo firstYear.coerceIn(1970, today.year)) {
+                for (option in wrappedYears(firstYear, today)) {
                     DropdownMenuItem(
                         text = { Text(option.toString()) },
                         onClick = {
@@ -280,6 +280,8 @@ private val wrappedGradients =
         listOf(Color(0xFF285481), Color(0xFF203857)),
         listOf(Color(0xFF306454), Color(0xFF242850)),
     )
+
+internal fun wrappedGradient(year: Int?): List<Color> = wrappedGradients[(year ?: 0) % wrappedGradients.size]
 
 @Composable
 private fun WrappedInsights(
@@ -326,7 +328,7 @@ private fun WrappedSummary(
     recap: WrappedRecap,
     period: WrappedPeriod,
 ) {
-    val colors = wrappedGradients[(period.yearOrNull() ?: 0) % wrappedGradients.size]
+    val colors = wrappedGradient(period.yearOrNull())
     Column(
         Modifier
             .fillMaxWidth()
