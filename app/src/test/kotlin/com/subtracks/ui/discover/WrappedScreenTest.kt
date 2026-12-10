@@ -189,7 +189,7 @@ class WrappedScreenTest {
         listOf("Minutes listened", "Peace Piece", "Top artists", "Top albums", "Jazz", "Discoveries", "Your 2026 Wrapped")
             .forEach { title ->
                 rule.onNodeWithText("Next").performClick()
-                rule.mainClock.advanceTimeBy(1_000)
+                rule.mainClock.advanceTimeBy(if (title == "Discoveries") 500 else 1_000)
                 rule.onNodeWithText(title, ignoreCase = true).assertIsDisplayed()
                 when (title) {
                     "Jazz" -> {
@@ -200,10 +200,13 @@ class WrappedScreenTest {
                     }
 
                     "Discoveries" -> {
-                        rule.onAllNodesWithText("6").assertCountEquals(3)
-                        rule.onNodeWithText("Different songs").assertIsDisplayed()
-                        rule.onNodeWithText("Different artists").assertIsDisplayed()
-                        rule.onNodeWithText("Different albums").assertIsDisplayed()
+                        rule.onAllNodesWithText("0", useUnmergedTree = true).assertCountEquals(3)
+                        rule.onNodeWithText("6 Different songs").assertIsDisplayed()
+                        rule.onNodeWithText("6 Different artists").assertIsDisplayed()
+                        rule.onNodeWithText("6 Different albums").assertIsDisplayed()
+                        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_story_discoveries_counting.png")
+                        rule.mainClock.advanceTimeBy(1_300)
+                        rule.onAllNodesWithText("6", useUnmergedTree = true).assertCountEquals(3)
                         rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_story_discoveries.png")
                     }
                 }

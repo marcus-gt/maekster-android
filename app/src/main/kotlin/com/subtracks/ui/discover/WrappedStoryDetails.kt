@@ -52,12 +52,8 @@ internal fun WrappedMinutesCounter(
     total: Long,
     active: Boolean,
 ) {
-    val progress = remember(total, active) { Animatable(0f) }
-    LaunchedEffect(progress) {
-        if (active) progress.animateTo(1f, tween(1_200, easing = FastOutSlowInEasing))
-    }
+    val current = animatedWrappedCount(total, active)
     val finalText = stringResource(R.string.wrapped_total_minutes, total)
-    val current = if (!active || progress.value == 1f) total else (total * progress.value.toDouble()).toLong()
     Text(
         stringResource(R.string.wrapped_total_minutes, current),
         Modifier.fillMaxWidth().clearAndSetSemantics { text = AnnotatedString(finalText) },
@@ -67,6 +63,18 @@ internal fun WrappedMinutesCounter(
         color = Color.White,
         maxLines = 1,
     )
+}
+
+@Composable
+private fun animatedWrappedCount(
+    total: Long,
+    active: Boolean,
+): Long {
+    val progress = remember(total, active) { Animatable(0f) }
+    LaunchedEffect(progress) {
+        if (active) progress.animateTo(1f, tween(1_200, easing = FastOutSlowInEasing))
+    }
+    return if (!active || progress.value == 1f) total else (total * progress.value.toDouble()).toLong()
 }
 
 @Composable
@@ -144,7 +152,10 @@ internal fun StoryGenre(recap: WrappedRecap) {
 }
 
 @Composable
-internal fun StoryDiscoveries(recap: WrappedRecap) {
+internal fun StoryDiscoveries(
+    recap: WrappedRecap,
+    active: Boolean,
+) {
     StoryLabel(R.string.wrapped_discoveries, Modifier.fillMaxWidth())
     Text(
         stringResource(R.string.wrapped_story_discoveries_intro),
@@ -153,9 +164,9 @@ internal fun StoryDiscoveries(recap: WrappedRecap) {
         color = secondaryStoryText,
     )
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        DiscoveryCount(recap.uniqueTracks, R.string.wrapped_story_different_songs)
-        DiscoveryCount(recap.uniqueArtists, R.string.wrapped_story_different_artists)
-        DiscoveryCount(recap.uniqueAlbums, R.string.wrapped_story_different_albums)
+        DiscoveryCount(recap.uniqueTracks, R.string.wrapped_story_different_songs, active)
+        DiscoveryCount(recap.uniqueArtists, R.string.wrapped_story_different_artists, active)
+        DiscoveryCount(recap.uniqueAlbums, R.string.wrapped_story_different_albums, active)
     }
 }
 
@@ -163,20 +174,24 @@ internal fun StoryDiscoveries(recap: WrappedRecap) {
 private fun DiscoveryCount(
     count: Int,
     @StringRes label: Int,
+    active: Boolean,
 ) {
+    val current = animatedWrappedCount(count.toLong(), active)
+    val finalText = stringResource(R.string.wrapped_total_minutes, count)
+    val labelText = stringResource(label)
     Row(
-        Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        Modifier.fillMaxWidth().clearAndSetSemantics { text = AnnotatedString("$finalText $labelText") },
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            stringResource(R.string.wrapped_total_minutes, count),
+            stringResource(R.string.wrapped_total_minutes, current),
             Modifier.alignByBaseline(),
             style = MaterialTheme.typography.displayMedium,
             fontWeight = FontWeight.Black,
             color = Color.White,
         )
         Text(
-            stringResource(label),
+            labelText,
             Modifier.weight(1f).alignByBaseline(),
             style = MaterialTheme.typography.titleLarge,
             color = secondaryStoryText,

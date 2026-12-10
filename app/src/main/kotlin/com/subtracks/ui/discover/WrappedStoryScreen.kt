@@ -364,7 +364,7 @@ private fun StoryPage(
         }
 
         StorySlide.Discoveries -> {
-            StoryDiscoveries(recap)
+            StoryDiscoveries(recap, active)
         }
 
         StorySlide.Closing -> {
