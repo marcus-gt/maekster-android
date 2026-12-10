@@ -35,6 +35,7 @@ import com.subtracks.playback.QueueCollection
 import com.subtracks.playback.WrappedPreview
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -43,6 +44,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -54,6 +56,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -115,52 +118,49 @@ internal class WrappedViewModel(
     private val refreshes = Channel<Unit>(Channel.CONFLATED)
     private val _startingRadio = MutableStateFlow(false)
     val startingRadio = _startingRadio.asStateFlow()
-    private val activeLibraries =
-        sources.activeSource.flatMapLatest { id ->
-            if (id == null) {
-                flowOf(null)
-            } else {
-                folders
-                    .folders(id)
-                    .map { list -> id to list.filter { it.enabled }.map { it.id }.toSet() }
-                    .distinctUntilChanged()
-            }
-        }
-
-    private val activeSource = combine(activeLibraries, online.distinctUntilChanged()) { active, _ -> active }
+    private val activeScope =
+        combine(
+            sources.activeSource.flatMapLatest { id ->
+                if (id == null) {
+                    flowOf(null)
+                } else {
+                    folders
+                        .folders(id)
+                        .map { list -> id to list.filter { it.enabled }.map { it.id }.toSet() }
+                        .distinctUntilChanged()
+                }
+            },
+            online.distinctUntilChanged(),
+        ) { active, isOnline -> active?.let { (id, libraries) -> WrappedScope(id, libraries, isOnline) } }
 
     val firstYear =
-        activeSource.flatMapLatest { active ->
-            if (active == null) flowOf(today.year) else firstYear(active.first, refresh = false)
+        activeScope.flatMapLatest { active ->
+            if (active == null) flowOf(today.year) else firstYear(active.sourceId, refresh = false)
         }
 
     val state =
-        combine(period, activeSource) { key, active -> (key ?: initialPeriod.toStringKey()).toWrappedPeriod() to active?.first }
-            .flatMapLatest { (selected, sourceId) ->
-                if (sourceId == null) {
-                    flowOf(WrappedUiState(selected, loading = false))
-                } else {
-                    refreshes
-                        .receiveAsFlow()
-                        .map { true }
-                        .onStart { emit(false) }
-                        .flatMapLatest { refresh ->
-                            val recap = load(sourceId, selected, refresh)
-                            if (storyYear != null) {
-                                recap
-                            } else {
-                                val years: Flow<Int?> = firstYear(sourceId, refresh)
-                                recap.combine(years.onStart { emit(null) }) { state, firstYear ->
-                                    state.copy(firstYear = firstYear)
-                                }
-                            }
+        wrappedRecapState(
+            viewModelScope,
+            combine(period, activeScope) { key, active -> (key ?: initialPeriod.toStringKey()).toWrappedPeriod() to active },
+            WrappedUiState(period.value?.toWrappedPeriod() ?: initialPeriod),
+        ) { selected, active ->
+            val sourceId = active.sourceId
+            refreshes
+                .receiveAsFlow()
+                .map { true }
+                .onStart { emit(false) }
+                .flatMapLatest { refresh ->
+                    val recap = load(sourceId, selected, refresh)
+                    if (storyYear != null) {
+                        recap
+                    } else {
+                        val years: Flow<Int?> = firstYear(sourceId, refresh)
+                        recap.combine(years.onStart { emit(null) }) { state, firstYear ->
+                            state.copy(firstYear = firstYear)
                         }
+                    }
                 }
-            }.stateIn(
-                viewModelScope,
-                SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0),
-                WrappedUiState(period.value?.toWrappedPeriod() ?: initialPeriod),
-            )
+        }
 
     private fun firstYear(
         sourceId: Long,
@@ -394,6 +394,45 @@ internal class WrappedViewModel(
         sourceId: Long,
         cover: String?,
     ): CoverArtRef? = if (sources.activeSource.value == sourceId) sources.coverArt(cover, thumbnail = true) else null
+}
+
+internal data class WrappedScope(
+    val sourceId: Long,
+    val libraries: Set<String>,
+    val online: Boolean,
+)
+
+/**
+ * Shares the recap for each selected period and [WrappedScope]. A re-subscription to an unchanged selection
+ * shows the last loaded recap instead of its loading states while it reloads, so returning from a detail
+ * screen keeps the content and scroll position.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun <S : Any> wrappedRecapState(
+    scope: CoroutineScope,
+    selections: Flow<Pair<WrappedPeriod, S?>>,
+    initial: WrappedUiState,
+    load: (WrappedPeriod, S) -> Flow<WrappedUiState>,
+): StateFlow<WrappedUiState> {
+    var retained: Pair<Pair<WrappedPeriod, S>, WrappedUiState>? = null
+    return selections
+        .flatMapLatest { (period, selected) ->
+            if (selected == null) {
+                flowOf(WrappedUiState(period, loading = false))
+            } else {
+                val key = period to selected
+                val previous = retained?.takeIf { it.first == key }?.second
+                var reloading = previous != null
+                load(period, selected)
+                    .transform { state ->
+                        if (!reloading || !state.loading) {
+                            reloading = false
+                            emit(state)
+                        }
+                    }.onStart { if (previous != null) emit(previous) }
+                    .onEach { state -> if (!state.loading && !state.failed && state.content != null) retained = key to state }
+            }
+        }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), initial)
 }
 
 internal fun Flow<Pair<WrappedHistoryResult, WrappedUiState>>.withWrappedPlaysChart(
