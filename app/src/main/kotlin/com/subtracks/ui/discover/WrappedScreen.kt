@@ -58,7 +58,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -357,7 +356,7 @@ private fun WrappedInsights(
             verticalAlignment = Alignment.Top,
         ) { page ->
             when {
-                page == 0 -> WrappedSummary(content.recap, period)
+                page == 0 -> WrappedSummary(content.recap, period, active = pager.settledPage == page)
                 page == 1 && playsChart != null -> WrappedPlaysCard(playsChart, period)
                 page == timelinePage && artistTimeline != null -> WrappedArtistTimelineCard(artistTimeline, period)
                 page == clockPage -> ListeningClock(content.listeningClock)
@@ -381,6 +380,7 @@ private fun WrappedInsights(
 private fun WrappedSummary(
     recap: WrappedRecap,
     period: WrappedPeriod,
+    active: Boolean,
 ) {
     val colors = wrappedGradient(period.yearOrNull())
     Column(
@@ -392,12 +392,7 @@ private fun WrappedSummary(
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            stringResource(R.string.wrapped_total_minutes, recap.listenedMs / 60_000),
-            style = MaterialTheme.typography.displayLarge,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-        )
+        WrappedMinutesCounter(recap.listenedMs / 60_000, active)
         Text(
             stringResource(R.string.wrapped_minutes_listened),
             style = MaterialTheme.typography.titleMedium,

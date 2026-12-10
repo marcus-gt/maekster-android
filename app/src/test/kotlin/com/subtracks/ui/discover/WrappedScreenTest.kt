@@ -12,9 +12,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -153,7 +155,7 @@ class WrappedScreenTest {
 
     @Test fun storyPagesUseYearlyHistoryAndCanBeClosed() {
         val year = WrappedPeriod.Year(today.year)
-        val content = storyContent(year)
+        val content = storyContent(year, diverse = true)
         var chooser: Intent? = null
         var closed = false
         rule.mainClock.autoAdvance = false
@@ -174,17 +176,44 @@ class WrappedScreenTest {
         rule.onNodeWithText("2026 Wrapped").assertIsDisplayed()
         rule.onNodeWithText("Share Wrapped").assertDoesNotExist()
         rule.onNodeWithText("Next").performClick()
-        rule.mainClock.advanceTimeBy(1_000)
-        rule.onNodeWithText("Minutes listened").assertIsDisplayed()
+        rule.mainClock.advanceTimeBy(500)
+        rule.onNodeWithText("Minutes listened", ignoreCase = true).assertIsDisplayed()
+        rule.onNodeWithText("16").assertIsDisplayed()
+        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_story_minutes_counting.png")
+        rule.mainClock.advanceTimeBy(1_300)
+        rule.onNodeWithText("16").assertIsDisplayed()
+        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_story_minutes.png")
         rule.onNodeWithText("Previous").performClick()
         rule.mainClock.advanceTimeBy(1_000)
         rule.onNodeWithText("2026 Wrapped").assertIsDisplayed()
-        listOf("Minutes listened", "Peace Piece", "Top artists", "Top albums", "Top genre · Jazz", "Discoveries", "Your 2026 in music")
+        listOf("Minutes listened", "Peace Piece", "Top artists", "Top albums", "Jazz", "Discoveries", "Your 2026 Wrapped")
             .forEach { title ->
                 rule.onNodeWithText("Next").performClick()
                 rule.mainClock.advanceTimeBy(1_000)
-                rule.onNodeWithText(title).assertIsDisplayed()
+                rule.onNodeWithText(title, ignoreCase = true).assertIsDisplayed()
+                when (title) {
+                    "Jazz" -> {
+                        rule.onNodeWithText("59% of tagged listening").assertIsDisplayed()
+                        rule.onNodeWithText("Electronic").assertIsDisplayed()
+                        rule.onNodeWithText("23%").assertIsDisplayed()
+                        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_story_genre_stats.png")
+                    }
+
+                    "Discoveries" -> {
+                        rule.onAllNodesWithText("6").assertCountEquals(3)
+                        rule.onNodeWithText("Different songs").assertIsDisplayed()
+                        rule.onNodeWithText("Different artists").assertIsDisplayed()
+                        rule.onNodeWithText("Different albums").assertIsDisplayed()
+                        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_story_discoveries.png")
+                    }
+                }
             }
+        rule.onNodeWithText("Artist 5").assertIsDisplayed()
+        rule.onNodeWithText("Song 4").assertIsDisplayed()
+        rule.onNodeWithText("16 min").assertIsDisplayed()
+        rule.onNodeWithText("6").assertIsDisplayed()
+        rule.onNodeWithText("Jazz").assertIsDisplayed()
+        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_story_closing.png")
         rule.onNodeWithText("Share Wrapped").assertIsDisplayed().performClick()
         rule.runOnIdle {
             val share = requireNotNull(chooser)
@@ -246,7 +275,7 @@ class WrappedScreenTest {
                 rule.onNodeWithText("Next").performClick()
                 rule.mainClock.advanceTimeBy(1_000)
             }
-            rule.onNodeWithText("Top genre · Jazz").assertIsDisplayed()
+            rule.onNodeWithText("Jazz").assertIsDisplayed()
             rule.waitUntil(5_000) { genre.all { it.url in requests } }
             rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_story_genre.png")
         } finally {
@@ -299,7 +328,7 @@ class WrappedScreenTest {
         rule.mainClock.advanceTimeBy(3_000)
         intro.assertIsDisplayed()
         rule.mainClock.advanceTimeBy(2_000)
-        rule.onNodeWithText("Minutes listened").assertIsDisplayed()
+        rule.onNodeWithText("Minutes listened", ignoreCase = true).assertIsDisplayed()
         rule.runOnIdle { assertEquals(WrappedPreviewState(minutesPreview, foreground = true, playing = true, muted = true), playback) }
 
         rule.mainClock.advanceTimeBy(6_000)
@@ -307,16 +336,19 @@ class WrappedScreenTest {
         rule.mainClock.advanceTimeBy(6_000)
         intro.assertIsDisplayed()
         rule.mainClock.advanceTimeBy(5_000)
-        rule.onNodeWithText("Minutes listened").assertIsDisplayed()
+        rule.onNodeWithText("Minutes listened", ignoreCase = true).assertIsDisplayed()
 
         repeat(6) { rule.mainClock.advanceTimeBy(11_000) }
-        rule.onNodeWithText("Your 2026 in music").assertIsDisplayed()
+        rule.onNodeWithText("Your 2026 Wrapped").assertIsDisplayed()
         rule.mainClock.advanceTimeBy(12_000)
-        rule.onNodeWithText("Your 2026 in music").assertIsDisplayed()
+        rule.onNodeWithText("Your 2026 Wrapped").assertIsDisplayed()
         rule.runOnIdle { assertEquals(false, closed) }
     }
 
-    private fun storyContent(year: WrappedPeriod.Year): WrappedContent {
+    private fun storyContent(
+        year: WrappedPeriod.Year,
+        diverse: Boolean = false,
+    ): WrappedContent {
         val play =
             WrappedPlay(
                 playedAt = today.atStartOfDay().toEpochSecond(ZoneOffset.UTC),
@@ -330,7 +362,24 @@ class WrappedScreenTest {
                 listenedMs = 240_000,
                 trackDurationMs = 240_000,
             )
-        val recap = aggregateWrapped(listOf(play), year, today, ZoneOffset.UTC)
+        val additional =
+            if (diverse) {
+                listOf("Jazz", "Electronic", "Rock", null, null).mapIndexed { index, genre ->
+                    val n = index + 1
+                    play.copy(
+                        trackId = "song$n",
+                        title = "Song $n",
+                        artistId = "artist$n",
+                        artistName = "Artist $n",
+                        albumId = "album$n",
+                        genre = genre,
+                        listenedMs = if (genre == "Rock") 120_000 else 150_000,
+                    )
+                }
+            } else {
+                emptyList()
+            }
+        val recap = aggregateWrapped(listOf(play) + additional, year, today, ZoneOffset.UTC)
         return WrappedContent(recap, WrappedHistorySource.DEVICE, false, emptyList())
     }
 

@@ -431,7 +431,30 @@
     <string name="wrapped_mute_story">Mute story</string>
     <string name="wrapped_unmute_story">Unmute story</string>
     <string name="wrapped_story_title">%1$s Wrapped</string>
-    <string name="wrapped_story_summary">Your %1$d in music</string>
+    <string name="wrapped_story_summary">Your %1$s Wrapped</string>
+    <string name="wrapped_story_sound">Your sound</string>
+    <string name="wrapped_story_genre_intro">Your most-played genre</string>
+    <string name="wrapped_story_genre_share">%1$s of tagged listening</string>
+    <string name="wrapped_story_discoveries_intro">You explored your library.</string>
+    <string name="wrapped_story_different_songs">Different songs</string>
+    <string name="wrapped_story_different_artists">Different artists</string>
+    <string name="wrapped_story_different_albums">Different albums</string>
+    <string name="wrapped_story_top_songs">Top songs</string>
+    <string name="wrapped_story_duration">%1$,dh %2$dm</string>
+    <string name="wrapped_story_listened">Listened</string>
+    <string name="wrapped_story_no_stat">—</string>
+    <string name="wrapped_story_thanks">Thanks for listening.</string>
+    <string name="wrapped_story_footer">maekster · %1$s</string>
+    <string name="wrapped_story_minutes_intro">This year, you listened to</string>
+    <string name="wrapped_story_minutes_unit">Minutes</string>
+    <plurals name="wrapped_story_hours">
+        <item quantity="one">That’s %1$,d hour of music.</item>
+        <item quantity="other">That’s %1$,d hours of music.</item>
+    </plurals>
+    <plurals name="wrapped_story_play_unit">
+        <item quantity="one">Play</item>
+        <item quantity="other">Plays</item>
+    </plurals>
     <string name="wrapped_radio">Wrapped Radio</string>
     <string name="wrapped_radio_play">Play Wrapped Radio</string>
     <string name="wrapped_radio_empty">No playable library tracks for this period.</string>
@@ -448,10 +471,6 @@
     <string name="wrapped_discoveries">Discoveries</string>
     <string name="wrapped_no_genre">No genre information for this year.</string>
     <string name="wrapped_no_ranking">No ranking for this year.</string>
-    <plurals name="wrapped_tracks">
-        <item quantity="one">%1$,d song</item>
-        <item quantity="other">%1$,d songs</item>
-    </plurals>
     <string name="wrapped_full_year">Full year</string>
     <string name="wrapped_refresh">Refresh listening recap</string>
     <string name="wrapped_retry">Try again</string>

@@ -7,11 +7,13 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -26,7 +28,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +64,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -259,15 +265,28 @@ internal fun WrappedStoryScreen(
                                 }
                             },
                     ) { index ->
-                        Column(
-                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            StoryPage(StorySlide.entries[index], year, content)
-                            if (index == StorySlide.entries.lastIndex) {
-                                Button(enabled = !sharing, onClick = { onShare(content.recap) }) {
-                                    Text(stringResource(R.string.wrapped_share_story))
+                        val slide = StorySlide.entries[index]
+                        val spread = slide == StorySlide.Genre || slide == StorySlide.Discoveries || slide == StorySlide.Closing
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .heightIn(min = maxHeight)
+                                    .padding(vertical = 24.dp),
+                                verticalArrangement =
+                                    if (spread) {
+                                        Arrangement.SpaceBetween
+                                    } else {
+                                        Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+                                    },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                StoryPage(slide, year, content, active = index == page)
+                                if (slide == StorySlide.Closing) {
+                                    StoryShareAction(sharing) { onShare(content.recap) }
+                                } else if (slide == StorySlide.Genre || slide == StorySlide.Discoveries) {
+                                    StoryFooter(year)
                                 }
                             }
                         }
@@ -315,17 +334,17 @@ private fun StoryPage(
     slide: StorySlide,
     year: Int,
     content: WrappedContent,
+    active: Boolean,
 ) {
     val recap = content.recap
     when (slide) {
         StorySlide.Intro -> {
             Icon(painterResource(R.drawable.ic_maekster_mark), null, Modifier.size(84.dp), tint = Color.White)
-            StoryText(stringResource(R.string.wrapped_story_title, year.toString()), heading = true)
+            StoryHeadline(stringResource(R.string.wrapped_story_title, year.toString()))
         }
 
         StorySlide.Minutes -> {
-            StoryText(stringResource(R.string.wrapped_minutes_listened), heading = true)
-            StoryText(stringResource(R.string.wrapped_total_minutes, recap.listenedMs / 60_000), heading = true)
+            StoryMinutes(recap, active)
         }
 
         StorySlide.Track -> {
@@ -341,28 +360,29 @@ private fun StoryPage(
         }
 
         StorySlide.Genre -> {
-            StoryText(
-                recap.dominantGenre?.let { stringResource(R.string.wrapped_top_genre, it) }
-                    ?: stringResource(R.string.wrapped_no_genre),
-                heading = true,
-            )
+            StoryGenre(recap)
         }
 
         StorySlide.Discoveries -> {
-            StoryText(stringResource(R.string.wrapped_discoveries), heading = true)
-            StoryText(pluralStringResource(R.plurals.wrapped_tracks, recap.uniqueTracks, recap.uniqueTracks))
-            StoryText(pluralStringResource(R.plurals.wrapped_artists, recap.uniqueArtists, recap.uniqueArtists))
-            StoryText(pluralStringResource(R.plurals.wrapped_albums, recap.uniqueAlbums, recap.uniqueAlbums))
+            StoryDiscoveries(recap)
         }
 
         StorySlide.Closing -> {
-            StoryText(stringResource(R.string.wrapped_story_summary, year), heading = true)
-            StoryText(stringResource(R.string.wrapped_minutes, recap.listenedMs / 60_000))
-            StoryText(pluralStringResource(R.plurals.wrapped_plays, recap.playCount, recap.playCount))
-            recap.topTracks.firstOrNull()?.let { StoryText(it.title) }
-            recap.topArtists.firstOrNull()?.let { StoryText(it.title) }
+            StoryClosing(year, recap)
         }
     }
+}
+
+@Composable
+private fun StoryHeadline(text: String) {
+    Text(
+        text,
+        Modifier.semantics { heading() },
+        color = Color.White,
+        style = MaterialTheme.typography.displaySmall,
+        fontWeight = FontWeight.Black,
+        textAlign = TextAlign.Center,
+    )
 }
 
 @Composable
@@ -371,7 +391,7 @@ private fun StoryRanking(
     ranks: List<WrappedRank>,
     art: Map<String, CoverArtRef?>,
 ) {
-    StoryText(stringResource(title), heading = true)
+    StoryLabel(title)
     val leader = ranks.firstOrNull()
     if (leader == null) {
         StoryText(stringResource(R.string.wrapped_no_ranking))
@@ -380,7 +400,7 @@ private fun StoryRanking(
 
     val shape = if (title == R.string.wrapped_top_artists) CircleShape else RoundedCornerShape(16.dp)
     CoverArt(art[leader.id], leader.title, Modifier.size(168.dp).clip(shape))
-    StoryText(leader.title, heading = true)
+    StoryHeadline(leader.title)
     if (title != R.string.wrapped_top_artists) StoryText(leader.artistName)
 
     ranks.drop(1).take(4).forEachIndexed { index, rank ->
@@ -398,14 +418,49 @@ private fun StoryRanking(
 }
 
 @Composable
-private fun StoryText(
-    text: String,
-    heading: Boolean = false,
+private fun StoryFooter(year: Int) {
+    Row(
+        Modifier.padding(top = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_maekster_mark), null, Modifier.size(26.dp, 16.dp), tint = Color.White)
+        Text(
+            stringResource(R.string.wrapped_story_footer, year.toString()),
+            color = Color.White.copy(alpha = 0.8f),
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+@Composable
+private fun StoryShareAction(
+    sharing: Boolean,
+    onShare: () -> Unit,
 ) {
-    Text(
-        text,
-        modifier = if (heading) Modifier.semantics { heading() } else Modifier,
-        color = Color.White,
-        style = if (heading) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.bodyLarge,
-    )
+    Column(
+        Modifier.fillMaxWidth().padding(top = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            stringResource(R.string.wrapped_story_thanks),
+            color = Color.White.copy(alpha = 0.8f),
+            textAlign = TextAlign.Center,
+        )
+        Button(
+            onClick = onShare,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !sharing,
+            colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.2f), contentColor = Color.White),
+        ) {
+            Icon(Icons.Rounded.Share, null, Modifier.size(18.dp))
+            Text(stringResource(R.string.wrapped_share_story), Modifier.padding(start = 8.dp))
+        }
+    }
+}
+
+@Composable
+private fun StoryText(text: String) {
+    Text(text, color = Color.White, style = MaterialTheme.typography.bodyLarge)
 }

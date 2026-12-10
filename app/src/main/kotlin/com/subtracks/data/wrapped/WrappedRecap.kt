@@ -32,6 +32,11 @@ data class WrappedRank(
     val uniqueTracks: Int,
 )
 
+data class WrappedGenre(
+    val name: String,
+    val share: Double,
+)
+
 data class WrappedRecap(
     val listenedMs: Long,
     val playCount: Int,
@@ -45,6 +50,7 @@ data class WrappedRecap(
     val streakDays: Int,
     val first: WrappedPlay?,
     val last: WrappedPlay?,
+    val topGenres: List<WrappedGenre> = emptyList(),
 )
 
 fun aggregateWrapped(
@@ -72,7 +78,7 @@ fun aggregateWrapped(
         tracks.getOrPut(play.trackId) { WrappedGroup(play.title, play, false) }.add(play, durationMs)
         play.albumId?.let { albums.getOrPut(it) { WrappedGroup(play.albumTitle.orEmpty(), play, true) }.add(play, durationMs) }
         play.artistId?.let { artists.getOrPut(it) { WrappedGroup(play.artistName, play, true) }.add(play, durationMs) }
-        play.genre?.let { genres[it] = genres.getOrDefault(it, 0L) + durationMs }
+        play.genre?.takeIf { it.isNotBlank() }?.let { genres[it] = genres.getOrDefault(it, 0L) + durationMs }
         days += Instant.ofEpochSecond(play.playedAt).atZone(zone).toLocalDate()
         if (first == null || play.playedAt < first.playedAt) first = play
         if (last == null || play.playedAt > last.playedAt) last = play
@@ -85,6 +91,8 @@ fun aggregateWrapped(
         day = day.minusDays(1)
     }
 
+    val taggedDuration = genres.values.sum()
+    val rankedGenres = genres.entries.sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
     return WrappedRecap(
         listenedMs = listenedMs,
         playCount = playCount,
@@ -94,10 +102,16 @@ fun aggregateWrapped(
         topTracks = tracks.ranked(playsFirst),
         topAlbums = albums.ranked(playsFirst),
         topArtists = artists.ranked(durationFirst),
-        dominantGenre = genres.entries.minWithOrNull(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })?.key,
+        dominantGenre = rankedGenres.firstOrNull()?.key,
         streakDays = streakDays,
         first = first,
         last = last,
+        topGenres =
+            if (taggedDuration > 0) {
+                rankedGenres.take(5).map { (name, duration) -> WrappedGenre(name, duration.toDouble() / taggedDuration) }
+            } else {
+                emptyList()
+            },
     )
 }
 

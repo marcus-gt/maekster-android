@@ -52,6 +52,25 @@ class WrappedRecapTest {
         assertEquals(3, recap.topArtists.single().uniqueTracks)
     }
 
+    @Test
+    fun genreSharesRankByEffectiveTimeAndUseAllTaggedListeningInThePeriod() {
+        val inside = "2026-03-31T20:00:00Z"
+        val jazz = play("Jazz", inside, 120_000).copy(listenedMs = 240_000)
+        val other = listOf("Folk", "Rock", "Soul", "Blues", "Classical").map { play(it, inside, 40_000) }
+        val untagged = play("untagged", inside, 900_000).copy(genre = null)
+        val blank = untagged.copy(genre = " ")
+        val nextMonth = play("Jazz", "2026-03-31T22:00:00Z", 600_000)
+        val period = WrappedPeriod.Month(YearMonth.of(2026, 3))
+
+        val recap = aggregateWrapped(other + listOf(jazz, untagged, blank, nextMonth), period, today, zone)
+
+        assertEquals("Jazz", recap.dominantGenre)
+        assertEquals(listOf("Jazz", "Blues", "Classical", "Folk", "Rock"), recap.topGenres.map { it.name })
+        assertEquals(120.0 / 320, recap.topGenres.first().share, 0.0001)
+        assertEquals(40.0 / 320, recap.topGenres.last().share, 0.0001)
+        assertEquals(emptyList<WrappedGenre>(), aggregateWrapped(listOf(untagged, blank), period, today, zone).topGenres)
+    }
+
     private fun play(
         id: String,
         timestamp: String,
