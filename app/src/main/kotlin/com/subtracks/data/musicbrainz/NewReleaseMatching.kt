@@ -73,12 +73,11 @@ object NewReleaseMatching {
         NOT_ALPHANUMERIC
             .replace(text, " ")
             .trim()
-            .split(' ')
-            .filter { it.isNotEmpty() }
-            .joinToString(" ")
 
     private fun folded(text: String): String {
-        val spelled = buildString { text.lowercase().forEach { append(LETTERS[it] ?: it) } }
+        val lowercase = text.lowercase()
+        if (lowercase.all { it.code < 128 }) return lowercase
+        val spelled = buildString { lowercase.forEach { append(LETTERS[it] ?: it) } }
         return MARKS.replace(Normalizer.normalize(spelled, Normalizer.Form.NFKD), "")
     }
 }

@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtracks.data.listenbrainz.HistoryListen
 import com.subtracks.data.listenbrainz.ListenTrack
 import com.subtracks.data.model.Artist
+import com.subtracks.data.model.ArtistRef
 import com.subtracks.data.model.DownloadStatus
 import com.subtracks.data.model.PinKind
 import com.subtracks.data.model.Playlist
@@ -352,22 +353,30 @@ class LibraryVisibilityTest {
                     )
                     writer.execute("INSERT INTO library_song_genres VALUES ($id, 'visible', 0, 'Jazz')")
                 }
-                val matcher = WrappedListenMatcher(db.libraryDao())
+                val library = db.libraryDao()
+                val credited = requireNotNull(library.songOnce(id, "visible"))
+                library.upsertSongs(listOf(credited.copy(artists = listOf(ArtistRef("guest", "Coeur d’Artiste")))))
+                val matcher = WrappedListenMatcher(library)
                 val listens =
                     listOf(
                         HistoryListen(1, ListenTrack("Alpha - Live / Take 2", "Artist A & Guest")),
                         HistoryListen(2, ListenTrack("Renamed Beta", "An Alias"), "RECORDING"),
                         HistoryListen(3, ListenTrack("Duet", "Artist D & Guest")),
-                        HistoryListen(4, ListenTrack("Outside", "Artist C")),
+                        HistoryListen(4, ListenTrack("Outside", "Artist C", durationMs = 75_000)),
+                        HistoryListen(5, ListenTrack("Alpha (Take 2)", "Cœur d’Artiste")),
+                        HistoryListen(6, ListenTrack("Outside", "Artist C", durationMs = 120_000)),
                     )
                 val both = matcher.plays(id, listens)
-                assertEquals(listOf("visible", "hidden", "z-exact", "lb:track:outside|artist c"), both.map { it.trackId })
+                val external = "lb:track:outside|artist c"
+                assertEquals(listOf("visible", "hidden", "z-exact", external, "visible", external), both.map { it.trackId })
                 assertEquals("Jazz", both.first().genre)
                 assertEquals(60_000L, both.first().trackDurationMs)
+                assertEquals(75_000L, both[3].trackDurationMs)
+                assertEquals(120_000L, both[5].trackDurationMs)
 
                 val folders = MusicFolderRepository(db)
                 assertTrue(folders.setEnabled(id, "b", false))
-                assertEquals(listOf(both.first(), both.last()), matcher.plays(id, listens))
+                assertEquals(listOf(both[0], both[3], both[4], both[5]), matcher.plays(id, listens))
                 assertTrue(folders.setEnabled(id, "b", true))
                 assertEquals(both, matcher.plays(id, listens))
             } finally {
@@ -397,7 +406,8 @@ class LibraryVisibilityTest {
                         "FROM library_songs s JOIN library_song_artists credit",
                         "SELECT id FROM library_albums WHERE sourceId = :sourceId AND id > :afterId",
                         "SELECT id FROM library_songs WHERE sourceId = :sourceId AND id > :afterId",
-                        "SELECT mirrored.* FROM library_songs mirrored",
+                        "SELECT id, title, musicBrainzId FROM library_songs",
+                        "SELECT id, artist, artistId, album, artists FROM library_songs WHERE sourceId = :sourceId AND id IN (:ids)",
                         "SELECT albumId, disc FROM library_discs WHERE sourceId = :sourceId",
                         "JOIN library_songs mirrored ON mirrored.sourceId = playlist_songs.sourceId",
                     ),
