@@ -34,6 +34,7 @@ import com.subtracks.playback.PlaybackController
 import com.subtracks.playback.QueueCollection
 import com.subtracks.playback.WrappedPreview
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -142,9 +143,14 @@ internal class WrappedViewModel(
                         .map { true }
                         .onStart { emit(false) }
                         .flatMapLatest { refresh ->
-                            val years = firstYear(sourceId, refresh)
-                            load(sourceId, selected, refresh).combine(years) { recap, firstYear ->
-                                recap.copy(firstYear = firstYear)
+                            val recap = load(sourceId, selected, refresh)
+                            if (storyYear != null) {
+                                recap
+                            } else {
+                                val years: Flow<Int?> = firstYear(sourceId, refresh)
+                                recap.combine(years.onStart { emit(null) }) { state, firstYear ->
+                                    state.copy(firstYear = firstYear)
+                                }
                             }
                         }
                 }
@@ -214,16 +220,22 @@ internal class WrappedViewModel(
             emit(WrappedUiState(period, refreshing = refresh))
             val now = Instant.now()
             var fetchMoods = refresh
-            emitAll(
+            val currentHistory =
                 history
                     .plays(sourceId, period, now, zone, refresh)
                     .transform { current ->
                         val recap = aggregateWrapped(current.plays, period, now.atZone(zone).toLocalDate(), zone)
-                        val listeningClock = Array(7) { IntArray(24) }
-                        for (play in current.plays) {
-                            val time = Instant.ofEpochSecond(play.playedAt).atZone(zone)
-                            listeningClock[time.dayOfWeek.value - 1][time.hour]++
-                        }
+                        val listeningClock =
+                            if (storyYear == null) {
+                                val counts = Array(7) { IntArray(24) }
+                                for (play in current.plays) {
+                                    val time = Instant.ofEpochSecond(play.playedAt).atZone(zone)
+                                    counts[time.dayOfWeek.value - 1][time.hour]++
+                                }
+                                counts.map { it.toList() }
+                            } else {
+                                emptyList()
+                            }
                         val albums = recap.topAlbums.associate { it.id to albumArt(sourceId, it.id) }
                         val tracks =
                             recap.topTracks.associate { rank ->
@@ -241,8 +253,8 @@ internal class WrappedViewModel(
                                             ?: sources.coverArt(it.coverArt ?: it.coverArts.firstOrNull(), thumbnail = true)
                                     }
                             }
-                        val trackIds = wrappedMoodTrackIds(current.plays)
-                        val cached = moodCache.read(sourceId, trackIds)
+                        val trackIds = if (storyYear == null) wrappedMoodTrackIds(current.plays) else emptyList()
+                        val cached = if (trackIds.isEmpty()) emptyMap() else moodCache.read(sourceId, trackIds)
                         val previews =
                             if (storyYear == null) {
                                 emptyMap()
@@ -262,12 +274,20 @@ internal class WrappedViewModel(
                                         recap,
                                         current.source,
                                         current.fellBackToDevice,
-                                        listeningClock.map { it.toList() },
+                                        listeningClock,
                                         artists,
                                         tracks,
                                         albums,
-                                        artistTimeline = wrappedArtistTimeline(period, current.plays, zone),
-                                        moodProfile = wrappedMoodProfile(period, current.plays, cached, zone),
+                                        artistTimeline =
+                                            if (storyYear ==
+                                                null
+                                            ) {
+                                                wrappedArtistTimeline(period, current.plays, zone)
+                                            } else {
+                                                null
+                                            },
+                                        moodProfile =
+                                            if (cached.isEmpty()) null else wrappedMoodProfile(period, current.plays, cached, zone),
                                         previews = previews,
                                         storyGenreAlbums =
                                             if (storyYear == null) {
@@ -297,10 +317,9 @@ internal class WrappedViewModel(
                                 emit(current to state.copy(content = state.content?.copy(moodProfile = profile)))
                             }
                         }
-                    }.combine(priorHistory(sourceId, period, now, refresh)) { (current, state), previous ->
-                        state.copy(content = state.content?.copy(playsChart = wrappedPlaysChart(period, current, previous, zone)))
-                    },
-            )
+                    }
+            val prior = period.previousYear()?.takeIf { storyYear == null }?.let { history.plays(sourceId, it, now, zone, refresh) }
+            emitAll(currentHistory.withWrappedPlaysChart(period, zone, prior, includeChart = storyYear == null))
         }.catch {
             emit(WrappedUiState(period, loading = false, failed = true))
         }.flowOn(Dispatchers.Default)
@@ -317,23 +336,43 @@ internal class WrappedViewModel(
         null
     }
 
-    private fun priorHistory(
-        sourceId: Long,
-        period: WrappedPeriod,
-        now: Instant,
-        refresh: Boolean,
-    ): Flow<WrappedHistoryResult?> =
-        flow<WrappedHistoryResult?> {
-            emit(null)
-            period.previousYear()?.let { emitAll(history.plays(sourceId, it, now, zone, refresh)) }
-        }.catch { emit(null) }
-
     private suspend fun albumArt(
         sourceId: Long,
         albumId: String,
     ): CoverArtRef? {
         val cover = library.albumOnce(sourceId, albumId)?.coverArt
         return if (sources.activeSource.value == sourceId) sources.coverArt(cover, thumbnail = true) else null
+    }
+}
+
+internal fun Flow<Pair<WrappedHistoryResult, WrappedUiState>>.withWrappedPlaysChart(
+    period: WrappedPeriod,
+    zone: ZoneId,
+    prior: Flow<WrappedHistoryResult>?,
+    includeChart: Boolean,
+): Flow<WrappedUiState> {
+    if (!includeChart) return map { (_, state) -> state }
+    if (prior == null) {
+        return map { (current, state) ->
+            state.copy(content = state.content?.copy(playsChart = wrappedPlaysChart(period, current, null, zone)))
+        }
+    }
+    return flow {
+        val firstRecap = CompletableDeferred<Unit>()
+        val comparison =
+            flow<WrappedHistoryResult?> {
+                emit(null)
+                firstRecap.await()
+                emitAll(prior)
+            }.catch { emit(null) }
+        emitAll(
+            combine(comparison) { (current, state), previous ->
+                state.copy(content = state.content?.copy(playsChart = wrappedPlaysChart(period, current, previous, zone)))
+            }.transform { state ->
+                emit(state)
+                firstRecap.complete(Unit)
+            },
+        )
     }
 }
 
