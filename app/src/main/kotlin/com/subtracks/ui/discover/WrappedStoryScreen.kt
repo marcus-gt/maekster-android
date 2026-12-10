@@ -172,7 +172,9 @@ internal fun WrappedStoryScreen(
     val running = ready && foreground && !held && !pager.isScrollInProgress
     val previews = content?.previews.orEmpty()
     val preview = if (ready) previews[StorySlide.entries[page]] else null
-    val previewState = WrappedPreviewState(preview, foreground, running, muted)
+    val nextPreview = if (ready) StorySlide.entries.getOrNull(page + 1)?.let(previews::get) else null
+    val audioPlaying = ready && foreground && (!held || pager.isScrollInProgress)
+    val previewState = WrappedPreviewState(preview, foreground, audioPlaying, muted, nextPreview)
     SideEffect { onPreviewChanged(previewState) }
     LaunchedEffect(year, page, running) {
         if (running && page < StorySlide.entries.lastIndex) {

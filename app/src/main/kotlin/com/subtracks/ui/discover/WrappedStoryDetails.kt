@@ -74,7 +74,7 @@ private fun animatedWrappedCount(
     LaunchedEffect(progress) {
         if (active) progress.animateTo(1f, tween(1_200, easing = FastOutSlowInEasing))
     }
-    return if (!active || progress.value == 1f) total else (total * progress.value.toDouble()).toLong()
+    return if (progress.value == 1f) total else (total * progress.value.toDouble()).toLong()
 }
 
 @Composable

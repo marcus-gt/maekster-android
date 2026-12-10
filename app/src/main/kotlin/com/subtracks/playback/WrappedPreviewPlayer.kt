@@ -30,6 +30,7 @@ internal data class WrappedPreviewState(
     val foreground: Boolean,
     val playing: Boolean,
     val muted: Boolean,
+    val nextPreview: WrappedPreview? = null,
 )
 
 internal class WrappedPreviewPlayer(
@@ -48,11 +49,18 @@ internal class WrappedPreviewPlayer(
         var gain: Float = 0f,
     )
 
+    private data class Preload(
+        val preview: WrappedPreview,
+        val player: Player?,
+    )
+
     private val handler = Handler(Looper.getMainLooper())
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var preview: WrappedPreview? = null
     private var incoming: Voice? = null
     private var outgoing: Voice? = null
+    private var nextPreview: WrappedPreview? = null
+    private var preloaded: Preload? = null
     private var fade: Runnable? = null
     private var muted = false
     private var abandonFocus: (() -> Unit)? = null
@@ -68,17 +76,21 @@ internal class WrappedPreviewPlayer(
         if (preview != state.preview) {
             cancelFade()
             incoming?.let { voice ->
-                if (voice.gain >= (outgoing?.gain ?: 0f)) {
+                if (voice.gain > 0f && voice.gain >= (outgoing?.gain ?: 0f)) {
                     releaseOutgoing()
                     outgoing = voice
                 } else {
                     voice.player.release()
                 }
             }
-            incoming = null
+            val prepared = preloaded?.takeIf { it.preview == state.preview }
+            incoming = prepared?.player?.let { Voice(it) }
+            if (prepared != null) preloaded = null
             preview = state.preview
             failed = false
         }
+        nextPreview = state.nextPreview?.takeUnless { it == preview }
+        if (preloaded?.preview != nextPreview || !state.foreground) releasePreload()
         if (!state.foreground) {
             cancelFade()
             releaseOutgoing()
@@ -94,15 +106,35 @@ internal class WrappedPreviewPlayer(
                 if (uri == null) {
                     failed = true
                 } else if (abandonFocus != null || requestFocus()) {
-                    val player = createPlayer(uri, track)
-                    incoming = Voice(player)
-                    player.addListener(previewListener(player))
+                    incoming = Voice(newPlayer(uri, track))
                 }
             } else if (abandonFocus == null) {
                 requestFocus()
             }
         }
         applyPlayback()
+    }
+
+    private fun newPlayer(
+        uri: String,
+        track: WrappedPreview,
+    ): Player =
+        createPlayer(uri, track).apply {
+            volume = 0f
+            addListener(previewListener(this))
+        }
+
+    private fun prepareNext() {
+        val track = nextPreview ?: return
+        if (preloaded != null || !playing || interrupted || outgoing != null) return
+        if (incoming?.player?.let { it.playbackState != Player.STATE_READY } == true) return
+        preloaded = Preload(track, resolve(track)?.let { newPlayer(it, track) })
+    }
+
+    private fun releasePreload() {
+        val player = preloaded?.player
+        preloaded = null
+        player?.release()
     }
 
     private fun previewListener(player: Player) =
@@ -112,6 +144,11 @@ internal class WrappedPreviewPlayer(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                preloaded?.takeIf { it.player == player }?.let {
+                    preloaded = it.copy(player = null)
+                    player.release()
+                    return
+                }
                 if (incoming?.player != player && outgoing?.player != player) return
                 cancelFade()
                 if (incoming?.player == player) {
@@ -151,16 +188,18 @@ internal class WrappedPreviewPlayer(
             startFade()
         }
         if (incoming == null && outgoing == null && (preview == null || failed)) releaseFocus()
+        prepareNext()
     }
 
     private fun startFade() {
         val start = SystemClock.uptimeMillis()
+        val duration = if (outgoing == null) FADE_IN_DURATION_MS else FADE_DURATION_MS
         val incomingGain = incoming?.gain ?: 0f
         val outgoingGain = outgoing?.gain ?: 0f
         val tick =
             object : Runnable {
                 override fun run() {
-                    val fraction = ((SystemClock.uptimeMillis() - start) / FADE_DURATION_MS.toFloat()).coerceAtMost(1f)
+                    val fraction = ((SystemClock.uptimeMillis() - start) / duration.toFloat()).coerceAtMost(1f)
                     incoming?.gain = incomingGain + (1f - incomingGain) * fraction
                     outgoing?.gain = outgoingGain * (1f - fraction)
                     updateVolumes()
@@ -169,7 +208,7 @@ internal class WrappedPreviewPlayer(
                     } else {
                         fade = null
                         releaseOutgoing()
-                        if (incoming == null) releaseFocus()
+                        applyPlayback()
                     }
                 }
             }
@@ -247,6 +286,7 @@ internal class WrappedPreviewPlayer(
 
     private fun clearPlayers() {
         cancelFade()
+        releasePreload()
         releaseOutgoing()
         val player = incoming?.player
         incoming = null
@@ -257,10 +297,12 @@ internal class WrappedPreviewPlayer(
     fun close() {
         clearPlayers()
         preview = null
+        nextPreview = null
     }
 }
 
 private const val PREVIEW_VOLUME = 0.9f
+private const val FADE_IN_DURATION_MS = 250L
 private const val FADE_DURATION_MS = 1_500L
 private const val FADE_STEP_MS = 25L
 

@@ -61,6 +61,37 @@ class WrappedPreviewPlayerTest {
     }
 
     @Test
+    fun `next preview prepares silently and overlaps as soon as the slide changes`() {
+        audio.update(state(first).copy(nextPreview = second))
+        val previous = players.first()
+        previous.ready()
+        advance(250)
+        assertVolume(0.9f, previous)
+        assertEquals(2, players.size)
+        val next = players.last()
+        next.ready()
+        assertFalse(next.playWhenReady)
+        assertVolume(0f, next)
+
+        audio.update(state(second).copy(nextPreview = third))
+        assertEquals(2, players.size)
+        advance(750)
+        assertTrue(previous.playWhenReady)
+        assertTrue(next.playWhenReady)
+        assertVolume(0.45f, previous)
+        assertVolume(0.45f, next)
+
+        advance(750)
+        assertTrue(previous.released)
+        assertVolume(0.9f, next)
+        assertEquals(3, players.size)
+        val staged = players.last()
+        audio.update(state(second).copy(foreground = false, nextPreview = third))
+        assertTrue(staged.released)
+        assertFalse(next.playWhenReady)
+    }
+
+    @Test
     fun `hold and mute affect both voices and background drops the outgoing voice`() {
         val previous = startFirst()
         audio.update(state(second))

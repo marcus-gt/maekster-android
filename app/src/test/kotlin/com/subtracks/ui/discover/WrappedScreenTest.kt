@@ -312,6 +312,21 @@ class WrappedScreenTest {
         }
     }
 
+    @Test fun discoveryCountersStayAtZeroBeforeTheirPageSettles() {
+        val recap = storyContent(WrappedPeriod.Year(today.year), diverse = true).recap
+        var active by mutableStateOf(false)
+        rule.mainClock.autoAdvance = false
+        rule.setContent { MaeksterTheme { StoryDiscoveries(recap, active) } }
+
+        rule.onAllNodesWithText("0", useUnmergedTree = true).assertCountEquals(3)
+        rule.onNodeWithText("6 Different songs").assertIsDisplayed()
+        rule.runOnIdle { active = true }
+        rule.mainClock.advanceTimeByFrame()
+        rule.onAllNodesWithText("0", useUnmergedTree = true).assertCountEquals(3)
+        rule.mainClock.advanceTimeBy(1_300)
+        rule.onAllNodesWithText("6", useUnmergedTree = true).assertCountEquals(3)
+    }
+
     @Test fun storyTimerPausesForTouchAndLifecycleAndResetsAfterNavigation() {
         val year = WrappedPeriod.Year(today.year)
         val introPreview = WrappedPreview(1, "intro", 240_000)
@@ -341,7 +356,12 @@ class WrappedScreenTest {
         rule.mainClock.advanceTimeBy(6_000)
         rule.onNodeWithContentDescription("Mute story").performClick()
         rule.mainClock.advanceTimeBy(250)
-        rule.runOnIdle { assertEquals(WrappedPreviewState(introPreview, foreground = true, playing = true, muted = true), playback) }
+        rule.runOnIdle {
+            assertEquals(
+                WrappedPreviewState(introPreview, foreground = true, playing = true, muted = true, nextPreview = minutesPreview),
+                playback,
+            )
+        }
         val intro = rule.onNodeWithText("2026 Wrapped")
         intro.performTouchInput { down(center) }
         rule.mainClock.advanceTimeBy(12_000)
@@ -362,7 +382,9 @@ class WrappedScreenTest {
 
         rule.mainClock.advanceTimeBy(6_000)
         rule.onNodeWithText("Previous").performClick()
-        rule.mainClock.advanceTimeBy(6_000)
+        rule.mainClock.advanceTimeBy(64)
+        rule.runOnIdle { assertEquals(true, playback?.playing) }
+        rule.mainClock.advanceTimeBy(5_936)
         intro.assertIsDisplayed()
         rule.mainClock.advanceTimeBy(5_000)
         rule.onNodeWithText("Minutes listened", ignoreCase = true).assertIsDisplayed()
