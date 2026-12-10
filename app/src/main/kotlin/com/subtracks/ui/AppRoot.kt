@@ -553,7 +553,15 @@ private fun MainNavigation() {
                                     ),
                             ) {
                                 com.subtracks.ui.discover
-                                    .WrappedRoute(onBack = { navController.popBackStack() })
+                                    .WrappedRoute(
+                                        onBack = { navController.popBackStack() },
+                                        onArtist = { id ->
+                                            navigateDetail(Routes.ARTIST_DETAIL, "artistId", id, Routes.artist(id))
+                                        },
+                                        onAlbum = { id ->
+                                            navigateDetail(Routes.ALBUM_DETAIL, "albumId", id, Routes.album(id))
+                                        },
+                                    )
                             }
                         }
                         navigation(startDestination = Routes.HOME, route = TopLevelTab.Home.graph) {

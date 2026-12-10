@@ -70,6 +70,7 @@ internal data class WrappedContent(
     val source: WrappedHistorySource,
     val fellBackToDevice: Boolean,
     val listeningClock: List<List<Int>>,
+    // An entry identifies a local library match even when it has no artwork.
     val artists: Map<String, CoverArtRef?> = emptyMap(),
     val tracks: Map<String, CoverArtRef?> = emptyMap(),
     val albums: Map<String, CoverArtRef?> = emptyMap(),
@@ -77,7 +78,8 @@ internal data class WrappedContent(
     val artistTimeline: WrappedArtistTimeline? = null,
     val moodProfile: WrappedMoodProfile? = null,
     val previews: Map<StorySlide, WrappedPreview> = emptyMap(),
-    val radioSourceId: Long? = null,
+    val sourceId: Long? = null,
+    val playableTrackIds: List<String> = emptyList(),
     val radioPlayCounts: Map<String, Int> = emptyMap(),
     val storyGenreAlbums: List<CoverArtRef> = emptyList(),
 )
@@ -173,9 +175,21 @@ internal class WrappedViewModel(
         refreshes.trySend(Unit)
     }
 
+    fun playTopTracks(
+        startAt: String?,
+        shuffled: Boolean,
+    ) {
+        val content = state.value.content ?: return
+        val sourceId = content.sourceId ?: return
+        if (sources.activeSource.value != sourceId) return
+        val trackIds = content.playableTrackIds
+        val startIndex = if (startAt == null) 0 else trackIds.indexOf(startAt)
+        if (startIndex >= 0) playback.playSongs(sourceId, trackIds, startIndex, shuffled)
+    }
+
     fun playRadio() {
         val content = state.value.content ?: return
-        val sourceId = content.radioSourceId ?: return
+        val sourceId = content.sourceId ?: return
         if (_startingRadio.value || sources.activeSource.value != sourceId) return
         _startingRadio.value = true
         val playbackIntent = playback.currentPlaybackIntent()
@@ -236,22 +250,56 @@ internal class WrappedViewModel(
                             } else {
                                 emptyList()
                             }
-                        val albums = recap.topAlbums.associate { it.id to albumArt(sourceId, it.id) }
+                        val albums =
+                            buildMap {
+                                for (rank in recap.topAlbums) {
+                                    val album = library.albumOnce(sourceId, rank.id) ?: continue
+                                    put(rank.id, coverArt(sourceId, album.coverArt))
+                                }
+                            }
                         val tracks =
-                            recap.topTracks.associate { rank ->
-                                rank.id to
-                                    library.songOnce(sourceId, rank.id)?.albumId?.let { id ->
-                                        if (id in albums) albums[id] else albumArt(sourceId, id)
-                                    }
+                            buildMap {
+                                for (rank in recap.topTracks) {
+                                    val song = library.songOnce(sourceId, rank.id) ?: continue
+                                    val art = song.albumId?.let { id -> if (id in albums) albums[id] else albumArt(sourceId, id) }
+                                    put(rank.id, art)
+                                }
+                            }
+                        val playableTrackIds =
+                            when {
+                                storyYear != null || tracks.isEmpty() -> {
+                                    emptyList()
+                                }
+
+                                online.first() -> {
+                                    tracks.keys.toList()
+                                }
+
+                                else -> {
+                                    val downloads =
+                                        mixes
+                                            .existing(
+                                                sourceId,
+                                                tracks.keys.toList(),
+                                                downloadedOnly = true,
+                                            ).map { it.id }
+                                            .toSet()
+                                    tracks.keys.filter { it in downloads }
+                                }
                             }
                         val artists =
-                            recap.topArtists.associate { rank ->
-                                val artist = library.artistOnce(sourceId, rank.id)
-                                rank.id to
-                                    artist?.takeIf { sources.activeSource.value == sourceId }?.let {
-                                        sources.artistImage(it.id, it.artistImageUrl)
-                                            ?: sources.coverArt(it.coverArt ?: it.coverArts.firstOrNull(), thumbnail = true)
-                                    }
+                            buildMap {
+                                for (rank in recap.topArtists) {
+                                    val artist = library.artistOnce(sourceId, rank.id) ?: continue
+                                    val art =
+                                        if (sources.activeSource.value == sourceId) {
+                                            sources.artistImage(artist.id, artist.artistImageUrl)
+                                                ?: sources.coverArt(artist.coverArt ?: artist.coverArts.firstOrNull(), thumbnail = true)
+                                        } else {
+                                            null
+                                        }
+                                    put(rank.id, art)
+                                }
                             }
                         val trackIds = if (storyYear == null) wrappedMoodTrackIds(current.plays) else emptyList()
                         val cached = if (trackIds.isEmpty()) emptyMap() else moodCache.read(sourceId, trackIds)
@@ -297,7 +345,8 @@ internal class WrappedViewModel(
                                                     if (id in albums) albums[id] else albumArt(sourceId, id)
                                                 }
                                             },
-                                        radioSourceId = sourceId.takeIf { storyYear == null },
+                                        sourceId = sourceId.takeIf { storyYear == null },
+                                        playableTrackIds = playableTrackIds,
                                         radioPlayCounts =
                                             if (storyYear ==
                                                 null
@@ -339,10 +388,12 @@ internal class WrappedViewModel(
     private suspend fun albumArt(
         sourceId: Long,
         albumId: String,
-    ): CoverArtRef? {
-        val cover = library.albumOnce(sourceId, albumId)?.coverArt
-        return if (sources.activeSource.value == sourceId) sources.coverArt(cover, thumbnail = true) else null
-    }
+    ): CoverArtRef? = coverArt(sourceId, library.albumOnce(sourceId, albumId)?.coverArt)
+
+    private fun coverArt(
+        sourceId: Long,
+        cover: String?,
+    ): CoverArtRef? = if (sources.activeSource.value == sourceId) sources.coverArt(cover, thumbnail = true) else null
 }
 
 internal fun Flow<Pair<WrappedHistoryResult, WrappedUiState>>.withWrappedPlaysChart(

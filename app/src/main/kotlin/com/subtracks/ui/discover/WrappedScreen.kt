@@ -1,6 +1,7 @@
 package com.subtracks.ui.discover
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,6 +69,7 @@ import com.subtracks.data.wrapped.WrappedPeriod
 import com.subtracks.data.wrapped.WrappedRank
 import com.subtracks.data.wrapped.WrappedRecap
 import com.subtracks.ui.components.CoverArt
+import com.subtracks.ui.library.SongListPlaybackActions
 import org.koin.compose.viewmodel.koinViewModel
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -79,11 +81,24 @@ import java.time.format.TextStyle
 @Composable
 internal fun WrappedRoute(
     onBack: () -> Unit,
+    onArtist: (String) -> Unit,
+    onAlbum: (String) -> Unit,
     viewModel: WrappedViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val startingRadio by viewModel.startingRadio.collectAsStateWithLifecycle()
-    WrappedScreen(state, viewModel.today, onBack, viewModel::select, viewModel::refresh, startingRadio, viewModel::playRadio)
+    WrappedScreen(
+        state,
+        viewModel.today,
+        onBack,
+        viewModel::select,
+        viewModel::refresh,
+        startingRadio,
+        viewModel::playRadio,
+        onArtist = onArtist,
+        onAlbum = onAlbum,
+        onTopTracks = viewModel::playTopTracks,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,6 +111,9 @@ internal fun WrappedScreen(
     onRefresh: () -> Unit,
     startingRadio: Boolean = false,
     onRadio: () -> Unit = {},
+    onArtist: (String) -> Unit = {},
+    onAlbum: (String) -> Unit = {},
+    onTopTracks: (startAt: String?, shuffled: Boolean) -> Unit = { _, _ -> },
 ) {
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         TopAppBar(
@@ -160,13 +178,28 @@ internal fun WrappedScreen(
                     else -> {
                         item { WrappedInsights(content, state.period) }
                         if (content.recap.topArtists.isNotEmpty()) {
-                            item { WrappedArtistShelf(content.recap.topArtists, content.artists) }
+                            item { WrappedArtistShelf(content.recap.topArtists, content.artists, onArtist) }
                         }
                         if (content.recap.topTracks.isNotEmpty()) {
-                            item { WrappedHeading(stringResource(R.string.wrapped_top_tracks)) }
+                            item {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    WrappedHeading(stringResource(R.string.wrapped_top_tracks))
+                                    if (content.playableTrackIds.isNotEmpty()) {
+                                        SongListPlaybackActions(
+                                            onPlay = { onTopTracks(null, false) },
+                                            onShuffle = { onTopTracks(null, true) },
+                                        )
+                                    }
+                                }
+                            }
                             items(content.recap.topTracks.size, key = { "track-${content.recap.topTracks[it].id}" }) { index ->
                                 val rank = content.recap.topTracks[index]
-                                WrappedTrackRow(index, rank, content.tracks[rank.id])
+                                WrappedTrackRow(
+                                    index,
+                                    rank,
+                                    content.tracks[rank.id],
+                                    Modifier.clickableInLibrary(rank.id in content.playableTrackIds) { onTopTracks(rank.id, false) },
+                                )
                             }
                         }
                         if (content.recap.topAlbums.isNotEmpty()) {
@@ -174,7 +207,13 @@ internal fun WrappedScreen(
                             items(content.recap.topAlbums.chunked(2)) { pair ->
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     for (rank in pair) {
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Column(
+                                            Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickableInLibrary(rank.id in content.albums) { onAlbum(rank.id) },
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
                                             CoverArt(
                                                 content.albums[rank.id],
                                                 rank.title,
@@ -476,12 +515,19 @@ private fun WrappedHeading(title: String) {
 private fun WrappedArtistShelf(
     ranks: List<WrappedRank>,
     art: Map<String, CoverArtRef?>,
+    onArtist: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         WrappedHeading(stringResource(R.string.wrapped_top_artists))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(ranks, key = { it.id }) { rank ->
-                Column(Modifier.width(116.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    Modifier
+                        .width(116.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickableInLibrary(rank.id in art) { onArtist(rank.id) },
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     CoverArt(
                         art[rank.id],
                         rank.title,
@@ -499,14 +545,20 @@ private fun WrappedArtistShelf(
     }
 }
 
+private fun Modifier.clickableInLibrary(
+    inLibrary: Boolean,
+    onClick: () -> Unit,
+): Modifier = if (inLibrary) clickable(onClick = onClick) else this
+
 @Composable
 private fun WrappedTrackRow(
     index: Int,
     rank: WrappedRank,
     art: CoverArtRef?,
+    modifier: Modifier,
 ) {
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().then(modifier).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

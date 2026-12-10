@@ -14,7 +14,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasNoClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -150,9 +152,56 @@ class WrappedScreenTest {
         }
     }
 
+    @Test fun recapOpensLibraryDetailsAndPlaysRankedTracks() {
+        val year = WrappedPeriod.Year(today.year)
+        val content =
+            storyContent(year, diverse = true).copy(
+                artists = mapOf("artist" to null),
+                albums = mapOf("album" to null),
+                tracks = mapOf("song" to null, "song1" to null, "song2" to null),
+                playableTrackIds = listOf("song", "song1"),
+            )
+        val artists = mutableListOf<String>()
+        val albums = mutableListOf<String>()
+        val playback = mutableListOf<Pair<String?, Boolean>>()
+        rule.setContent {
+            MaeksterTheme {
+                WrappedScreen(
+                    WrappedUiState(year, loading = false, content = content),
+                    today,
+                    onBack = {},
+                    onPeriod = {},
+                    onRefresh = {},
+                    onArtist = { artists += it },
+                    onAlbum = { albums += it },
+                    onTopTracks = { startAt, shuffled -> playback += startAt to shuffled },
+                )
+            }
+        }
+
+        val recap = rule.onNodeWithTag("wrappedRecap")
+        recap.performScrollToNode(hasText("Top artists", ignoreCase = true))
+        rule.onNode(hasText("Bill Evans") and hasText("4 min") and hasClickAction()).performClick()
+        rule.onNode(hasText("Artist 1") and hasNoClickAction()).assertIsDisplayed()
+        recap.performScrollToNode(hasText("Shuffle"))
+        rule.onNodeWithText("Play").performClick()
+        rule.onNodeWithText("Shuffle").performClick()
+        recap.performScrollToNode(hasText("Song 1"))
+        rule.onNode(hasText("Song 1") and hasClickAction()).performClick()
+        recap.performScrollToNode(hasText("Song 2"))
+        rule.onNode(hasText("Song 2") and hasNoClickAction()).assertIsDisplayed()
+        recap.performScrollToNode(hasText("Everybody Digs Bill Evans") and hasClickAction())
+        rule.onNode(hasText("Everybody Digs Bill Evans") and hasClickAction()).performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("artist"), artists)
+            assertEquals(listOf("album"), albums)
+            assertEquals(listOf(null to false, null to true, "song1" to false), playback)
+        }
+    }
+
     @Test fun recapRadioButtonStartsPlayback() {
         val year = WrappedPeriod.Year(today.year)
-        val content = storyContent(year).copy(radioSourceId = 1, radioPlayCounts = mapOf("song" to 1))
+        val content = storyContent(year).copy(sourceId = 1, radioPlayCounts = mapOf("song" to 1))
         var starts = 0
         rule.setContent {
             MaeksterTheme {
