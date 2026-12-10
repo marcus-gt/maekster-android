@@ -50,7 +50,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -180,126 +179,128 @@ internal fun WrappedStoryScreen(
             scope.launch { pager.animateScrollToPage(page + 1) }
         }
     }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.linearGradient(wrappedGradient(year)))
-            .background(Color.Black.copy(alpha = 0.32f))
-            .safeDrawingPadding()
-            .padding(horizontal = 20.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (ready) {
-                val position = stringResource(R.string.wrapped_story_progress, pager.currentPage + 1, StorySlide.entries.size)
-                Row(
-                    Modifier.weight(1f).semantics { stateDescription = position },
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    StorySlide.entries.forEachIndexed { index, _ ->
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.3f))
-                                .drawBehind {
-                                    val fraction =
-                                        when {
-                                            index < page || page == StorySlide.entries.lastIndex -> 1f
-                                            index == page -> (elapsedNanos.toFloat() / STORY_SLIDE_DURATION_NANOS).coerceAtMost(1f)
-                                            else -> 0f
-                                        }
-                                    drawRect(Color.White, size = Size(size.width * fraction, size.height))
-                                },
+    Box(Modifier.fillMaxSize()) {
+        WrappedStoryBackdrop(year, StorySlide.entries[page], content.takeIf { ready })
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (ready) {
+                    val position = stringResource(R.string.wrapped_story_progress, pager.currentPage + 1, StorySlide.entries.size)
+                    Row(
+                        Modifier.weight(1f).semantics { stateDescription = position },
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        StorySlide.entries.forEachIndexed { index, _ ->
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.3f))
+                                    .drawBehind {
+                                        val fraction =
+                                            when {
+                                                index < page || page == StorySlide.entries.lastIndex -> 1f
+                                                index == page -> (elapsedNanos.toFloat() / STORY_SLIDE_DURATION_NANOS).coerceAtMost(1f)
+                                                else -> 0f
+                                            }
+                                        drawRect(Color.White, size = Size(size.width * fraction, size.height))
+                                    },
+                            )
+                        }
+                    }
+                } else {
+                    Box(Modifier.weight(1f))
+                }
+                if (ready && previews.isNotEmpty()) {
+                    IconButton(onClick = { muted = !muted }) {
+                        Icon(
+                            if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                            stringResource(if (muted) R.string.wrapped_unmute_story else R.string.wrapped_mute_story),
+                            tint = Color.White,
                         )
                     }
                 }
-            } else {
-                Box(Modifier.weight(1f))
-            }
-            if (ready && previews.isNotEmpty()) {
-                IconButton(onClick = { muted = !muted }) {
-                    Icon(
-                        if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                        stringResource(if (muted) R.string.wrapped_unmute_story else R.string.wrapped_mute_story),
-                        tint = Color.White,
-                    )
-                }
-            }
-            IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, stringResource(R.string.wrapped_close_story), tint = Color.White)
-            }
-        }
-
-        when {
-            state.loading -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color.White)
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.wrapped_close_story), tint = Color.White)
                 }
             }
 
-            state.failed || content == null || content.recap.playCount == 0 -> {
-                Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
-                    StoryText(stringResource(if (state.failed) R.string.wrapped_failed else R.string.wrapped_empty))
-                    if (state.failed) {
-                        TextButton(onClick = onRetry) { StoryText(stringResource(R.string.wrapped_retry)) }
+            when {
+                state.loading -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Color.White)
                     }
                 }
-            }
 
-            else -> {
-                HorizontalPager(
-                    state = pager,
-                    modifier =
-                        Modifier.weight(1f).pointerInput(Unit) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                held = true
-                                try {
-                                    do {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    } while (event.changes.any { it.pressed })
-                                } finally {
-                                    held = false
+                state.failed || content == null || content.recap.playCount == 0 -> {
+                    Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
+                        StoryText(stringResource(if (state.failed) R.string.wrapped_failed else R.string.wrapped_empty))
+                        if (state.failed) {
+                            TextButton(onClick = onRetry) { StoryText(stringResource(R.string.wrapped_retry)) }
+                        }
+                    }
+                }
+
+                else -> {
+                    HorizontalPager(
+                        state = pager,
+                        modifier =
+                            Modifier.weight(1f).pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                    held = true
+                                    try {
+                                        do {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        } while (event.changes.any { it.pressed })
+                                    } finally {
+                                        held = false
+                                    }
+                                }
+                            },
+                    ) { index ->
+                        Column(
+                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            StoryPage(StorySlide.entries[index], year, content)
+                            if (index == StorySlide.entries.lastIndex) {
+                                Button(enabled = !sharing, onClick = { onShare(content.recap) }) {
+                                    Text(stringResource(R.string.wrapped_share_story))
                                 }
                             }
-                        },
-                ) { index ->
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        StoryPage(StorySlide.entries[index], year, content)
-                        if (index == StorySlide.entries.lastIndex) {
-                            Button(enabled = !sharing, onClick = { onShare(content.recap) }) {
-                                Text(stringResource(R.string.wrapped_share_story))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        TextButton(
+                            enabled = pager.currentPage > 0,
+                            onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
+                        ) {
+                            Text(
+                                stringResource(R.string.wrapped_previous_slide),
+                                color = Color.White.copy(alpha = if (pager.currentPage > 0) 1f else 0.45f),
+                            )
+                        }
+                        TextButton(onClick = {
+                            if (pager.currentPage == StorySlide.entries.lastIndex) {
+                                onClose()
+                            } else {
+                                scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
                             }
+                        }) {
+                            StoryText(
+                                stringResource(
+                                    if (pager.currentPage ==
+                                        StorySlide.entries.lastIndex
+                                    ) {
+                                        R.string.info_close
+                                    } else {
+                                        R.string.wrapped_next_slide
+                                    },
+                                ),
+                            )
                         }
-                    }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(
-                        enabled = pager.currentPage > 0,
-                        onClick = { scope.launch { pager.animateScrollToPage(pager.currentPage - 1) } },
-                    ) {
-                        Text(
-                            stringResource(R.string.wrapped_previous_slide),
-                            color = Color.White.copy(alpha = if (pager.currentPage > 0) 1f else 0.45f),
-                        )
-                    }
-                    TextButton(onClick = {
-                        if (pager.currentPage == StorySlide.entries.lastIndex) {
-                            onClose()
-                        } else {
-                            scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
-                        }
-                    }) {
-                        StoryText(
-                            stringResource(
-                                if (pager.currentPage == StorySlide.entries.lastIndex) R.string.info_close else R.string.wrapped_next_slide,
-                            ),
-                        )
                     }
                 }
             }

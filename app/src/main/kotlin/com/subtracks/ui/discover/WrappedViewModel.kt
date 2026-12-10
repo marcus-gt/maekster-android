@@ -78,6 +78,7 @@ internal data class WrappedContent(
     val previews: Map<StorySlide, WrappedPreview> = emptyMap(),
     val radioSourceId: Long? = null,
     val radioPlayCounts: Map<String, Int> = emptyMap(),
+    val storyGenreAlbums: List<CoverArtRef> = emptyList(),
 )
 
 internal data class WrappedUiState(
@@ -268,6 +269,14 @@ internal class WrappedViewModel(
                                         artistTimeline = wrappedArtistTimeline(period, current.plays, zone),
                                         moodProfile = wrappedMoodProfile(period, current.plays, cached, zone),
                                         previews = previews,
+                                        storyGenreAlbums =
+                                            if (storyYear == null) {
+                                                emptyList()
+                                            } else {
+                                                wrappedGenreAlbumIds(current.plays, recap.dominantGenre).mapNotNull { id ->
+                                                    if (id in albums) albums[id] else albumArt(sourceId, id)
+                                                }
+                                            },
                                         radioSourceId = sourceId.takeIf { storyYear == null },
                                         radioPlayCounts =
                                             if (storyYear ==

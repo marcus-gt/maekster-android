@@ -1,7 +1,9 @@
 package com.subtracks.ui.discover
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Surface
@@ -28,9 +30,15 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
+import coil3.asImage
+import coil3.test.FakeImageLoaderEngine
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.subtracks.data.audiomuse.AudioMuseMoodScores
 import com.subtracks.data.audiomuse.QueueBuilderMood
+import com.subtracks.data.model.CoverArtRef
 import com.subtracks.data.wrapped.StorySlide
 import com.subtracks.data.wrapped.WrappedHistorySource
 import com.subtracks.data.wrapped.WrappedMoodProfile
@@ -53,6 +61,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneOffset
+import java.util.concurrent.ConcurrentHashMap
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -197,6 +206,52 @@ class WrappedScreenTest {
         }
         rule.onNodeWithText("Close").performClick()
         rule.runOnIdle { assertEquals(true, closed) }
+    }
+
+    @OptIn(DelicateCoilApi::class)
+    @Test
+    fun storyLoadsDifferentArtForTheIntroAndGenreBackgrounds() {
+        val year = WrappedPeriod.Year(today.year)
+        val album = CoverArtRef("year-cover", "year-cover")
+        val genre = List(3) { CoverArtRef("genre-cover-$it", "genre-cover-$it") }
+        val content = storyContent(year).copy(albums = mapOf("album" to album), storyGenreAlbums = genre)
+        val requests = ConcurrentHashMap.newKeySet<Any>()
+        val image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }.asImage()
+        val engine =
+            FakeImageLoaderEngine
+                .Builder()
+                .requestTransformer {
+                    requests += it.data
+                    it
+                }.default(image)
+                .build()
+        SingletonImageLoader.reset()
+        SingletonImageLoader.setUnsafe(ImageLoader.Builder(rule.activity).components { add(engine) }.build())
+        try {
+            rule.mainClock.autoAdvance = false
+            rule.setContent {
+                MaeksterTheme {
+                    WrappedStoryScreen(
+                        today.year,
+                        WrappedUiState(year, loading = false, content = content),
+                        onClose = {},
+                        onRetry = {},
+                    )
+                }
+            }
+            rule.onNodeWithText("2026 Wrapped").assertIsDisplayed()
+            rule.waitUntil(5_000) { album.url in requests }
+            assertEquals(false, genre.any { it.url in requests })
+            repeat(5) {
+                rule.onNodeWithText("Next").performClick()
+                rule.mainClock.advanceTimeBy(1_000)
+            }
+            rule.onNodeWithText("Top genre · Jazz").assertIsDisplayed()
+            rule.waitUntil(5_000) { genre.all { it.url in requests } }
+            rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_story_genre.png")
+        } finally {
+            SingletonImageLoader.reset()
+        }
     }
 
     @Test fun storyTimerPausesForTouchAndLifecycleAndResetsAfterNavigation() {
