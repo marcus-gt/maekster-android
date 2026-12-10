@@ -11,12 +11,17 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtracks.data.db.createTestDatabase
 import com.subtracks.data.model.Song
 import com.subtracks.data.model.Source
+import com.subtracks.data.wrapped.DeviceWrappedHistory
+import com.subtracks.data.wrapped.WrappedPeriod
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 @OptIn(UnstableApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -125,7 +130,8 @@ class PlaybackOccurrenceTrackerTest {
                 item = queueMediaItem(queueItem, local = "file:///song.mp3", stream = null, transcode = false)
                 val recorder = PlaybackHistoryRecorder(db.playEventDao(), this) { 42_000L }
                 val submissions = mutableListOf<Scrobble.Submission>()
-                for ((seconds, scrobbling) in listOf(40 to true, 95 to true, 40 to false)) {
+                val scenarios = listOf(Triple(40, true, 0), Triple(95, true, 1), Triple(40, false, 1))
+                for ((seconds, scrobbling, expectedSubmissions) in scenarios) {
                     val policy = ScrobblePolicy { 42_000L }
                     repeat(seconds + 1) { second ->
                         position = second * 1_000L
@@ -140,6 +146,7 @@ class PlaybackOccurrenceTrackerTest {
                         }
                     }
                     recorder.tracker.finish()
+                    assertEquals(expectedSubmissions, submissions.size)
                 }
 
                 coroutineContext[Job]!!.children.toList().joinAll()
@@ -151,6 +158,14 @@ class PlaybackOccurrenceTrackerTest {
                 assertEquals(0L, events.count(other))
                 assertEquals(listOf(Scrobble.Submission("song", 42_000L)), submissions)
                 assertEquals(1L, library.songOnce(sourceId, "song")?.playCount)
+
+                val recap =
+                    DeviceWrappedHistory(events)
+                        .recap(sourceId, WrappedPeriod.AllTime, LocalDate.of(1970, 1, 1), ZoneOffset.UTC)
+                        .first()
+                assertEquals(175_000L, recap.listenedMs)
+                assertEquals(3, recap.playCount)
+                assertEquals("Song", recap.topTracks.single().title)
             } finally {
                 db.close()
             }
