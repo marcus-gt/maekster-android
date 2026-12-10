@@ -66,7 +66,7 @@ internal fun WrappedYearsRoute(
 internal fun wrappedStoryAvailable(
     year: Int,
     today: LocalDate,
-): Boolean = year < today.year || (year == today.year && today >= LocalDate.of(year, Month.DECEMBER, 28))
+): Boolean = year < today.year || (year == today.year && today.month == Month.DECEMBER)
 
 @Composable
 internal fun WrappedShelf(

@@ -171,8 +171,8 @@ class WrappedScreenTest {
         rule.runOnIdle { assertEquals(1, starts) }
     }
 
-    @Test fun storyUnlocksOnDecember28ForTheCurrentYear() {
-        val unlock = LocalDate.of(2026, 12, 28)
+    @Test fun storyUnlocksOnDecember1ForTheCurrentYear() {
+        val unlock = LocalDate.of(2026, 12, 1)
         assertEquals(true, wrappedStoryAvailable(2025, unlock.minusDays(1)))
         assertEquals(false, wrappedStoryAvailable(2026, unlock.minusDays(1)))
         assertEquals(true, wrappedStoryAvailable(2026, unlock))
