@@ -423,7 +423,6 @@
     <string name="widget_nothing_playing_hint">Open maekster to pick some music</string>
     <string name="discover_title">Discover</string>
     <string name="wrapped_title">Wrapped</string>
-    <string name="wrapped_discover_description">Your listening recap</string>
     <string name="wrapped_all_time">All Time</string>
     <string name="wrapped_listening_stats">View listening stats</string>
     <string name="wrapped_play_story">Play %1$s Wrapped story</string>

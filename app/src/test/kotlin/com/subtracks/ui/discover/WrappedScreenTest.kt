@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -74,22 +75,47 @@ class WrappedScreenTest {
     private val today = LocalDate.of(2026, 5, 12)
     private val month = WrappedPeriod.Month(YearMonth.from(today))
 
-    @Test fun discoverEntryWorksOffline() {
-        var opened = false
+    @Test fun discoverOpensWrappedPeriodsAndStoriesDirectlyOffline() {
+        val selected = mutableListOf<WrappedPeriod>()
+        val stories = mutableListOf<Int>()
+        var gridOpens = 0
         rule.setContent {
             MaeksterTheme {
-                DiscoverScreen(
-                    state = DiscoverState(offline = true),
-                    busy = false,
-                    onShuffle = {},
-                    onStation = {},
-                    onOpenSettings = {},
-                    onOpenWrapped = { opened = true },
-                )
+                Surface {
+                    DiscoverScreen(
+                        state = DiscoverState(offline = true),
+                        busy = false,
+                        onShuffle = {},
+                        onStation = {},
+                        onOpenSettings = {},
+                        wrappedContent = {
+                            WrappedShelf(
+                                firstYear = 2024,
+                                today = today,
+                                onOpenYears = { gridOpens++ },
+                                onPeriod = { selected += it },
+                                onStory = { stories += it },
+                            )
+                        },
+                    )
+                }
             }
         }
-        rule.onNodeWithText("Wrapped").performClick()
-        rule.runOnIdle { assertEquals(true, opened) }
+
+        rule.onNodeWithTag("openWrappedYears").performClick()
+        rule.onNodeWithText("All Time").performClick()
+        rule.onNodeWithText("2026").performClick()
+        rule.onNodeWithContentDescription("Play 2026 Wrapped story").assertDoesNotExist()
+        rule.onRoot().captureRoboImage("src/test/screenshots/wrapped_discover.png")
+        rule.onNodeWithTag("wrappedPeriods").performScrollToNode(hasText("2024"))
+        rule.onNodeWithContentDescription("Play 2024 Wrapped story").performClick()
+        rule.onNodeWithText("2024").performClick()
+        rule.onNodeWithText("2023").assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(1, gridOpens)
+            assertEquals(listOf(WrappedPeriod.AllTime, WrappedPeriod.Year(2026), WrappedPeriod.Year(2024)), selected)
+            assertEquals(listOf(2024), stories)
+        }
     }
 
     @Test fun yearIndexOpensHistoricalRecapsAndCurrentListeningStats() {

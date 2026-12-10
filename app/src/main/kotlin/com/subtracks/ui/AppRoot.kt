@@ -170,6 +170,7 @@ private object Routes {
     const val WRAPPED_STATS = "wrapped/recap"
     const val WRAPPED_STORY = "wrapped/story"
     const val WRAPPED_RECAP = "$WRAPPED_STATS?wrappedPeriod={wrappedPeriod}"
+
     const val SETTINGS = "settings"
     const val SETTINGS_PAGE = "settings/{page}"
     const val DOWNLOADS = "downloads"
@@ -183,6 +184,10 @@ private object Routes {
     const val HOME_GENRE = "home/genre/{genre}"
     const val HOME_DECADE = "home/decade/{decade}"
     const val HOME_DOWNLOADED = "home/downloaded/{kind}"
+
+    fun wrappedRecap(period: String) = "$WRAPPED_STATS?wrappedPeriod=$period"
+
+    fun wrappedStory(year: Int) = "$WRAPPED_STORY/$year"
 
     fun album(
         id: String,
@@ -516,19 +521,16 @@ private fun MainNavigation() {
                                 com.subtracks.ui.discover.DiscoverRoute(
                                     onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                                     onOpenWrapped = { navController.navigate(Routes.WRAPPED) { launchSingleTop = true } },
+                                    onWrappedPeriod = { navController.navigate(Routes.wrappedRecap(it)) { launchSingleTop = true } },
+                                    onWrappedStory = { navController.navigate(Routes.wrappedStory(it)) { launchSingleTop = true } },
                                 )
                             }
                             composable(Routes.WRAPPED) {
                                 com.subtracks.ui.discover.WrappedYearsRoute(
                                     onBack = { navController.popBackStack() },
-                                    onPeriod = {
-                                        navController.navigate("${Routes.WRAPPED_STATS}?wrappedPeriod=$it") {
-                                            launchSingleTop =
-                                                true
-                                        }
-                                    },
+                                    onPeriod = { navController.navigate(Routes.wrappedRecap(it)) { launchSingleTop = true } },
                                     onStats = { navController.navigate(Routes.WRAPPED_STATS) { launchSingleTop = true } },
-                                    onStory = { navController.navigate("${Routes.WRAPPED_STORY}/$it") { launchSingleTop = true } },
+                                    onStory = { navController.navigate(Routes.wrappedStory(it)) { launchSingleTop = true } },
                                 )
                             }
                             dialog(

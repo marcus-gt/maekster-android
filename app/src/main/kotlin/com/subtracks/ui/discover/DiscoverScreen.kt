@@ -56,17 +56,22 @@ import com.subtracks.ui.theme.rememberArtworkColors
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
-fun DiscoverRoute(
+internal fun DiscoverRoute(
     onOpenSettings: () -> Unit,
+    onOpenWrapped: () -> Unit,
+    onWrappedPeriod: (String) -> Unit,
+    onWrappedStory: (Int) -> Unit,
     viewModel: DiscoverViewModel = koinViewModel(),
     freshViewModel: FreshReleasesViewModel = koinViewModel(),
-    onOpenWrapped: (() -> Unit)? = null,
+    wrappedViewModel: WrappedViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val fresh by freshViewModel.state.collectAsStateWithLifecycle()
     val layout by viewModel.layout.collectAsStateWithLifecycle()
     val startingMood by viewModel.startingMood.collectAsStateWithLifecycle()
+    val today = wrappedViewModel.today
+    val firstWrappedYear by wrappedViewModel.firstYear.collectAsStateWithLifecycle(initialValue = today.year)
     val songPath = if (DiscoverShelf.SongPath in layout.visible) rememberSongPathCard(viewModel) else null
     DiscoverScreen(
         state,
@@ -82,7 +87,15 @@ fun DiscoverRoute(
         startingMood = startingMood,
         onMood = viewModel::moodRadio,
         songPathContent = songPath,
-        onOpenWrapped = onOpenWrapped,
+        wrappedContent = {
+            WrappedShelf(
+                firstWrappedYear,
+                today,
+                onOpenWrapped,
+                { onWrappedPeriod(it.toStringKey()) },
+                onWrappedStory,
+            )
+        },
     )
 }
 
@@ -106,7 +119,7 @@ fun DiscoverScreen(
     startingMood: RadioMood? = null,
     onMood: (RadioMood) -> Unit = {},
     songPathContent: (@Composable () -> Unit)? = null,
-    onOpenWrapped: (() -> Unit)? = null,
+    wrappedContent: (@Composable () -> Unit)? = null,
 ) {
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text(stringResource(R.string.discover_title)) }, actions = { SettingsAction(false, onOpenSettings) })
@@ -115,25 +128,8 @@ fun DiscoverScreen(
             contentPadding = PaddingValues(vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            if (onOpenWrapped != null) {
-                item(key = "wrapped") {
-                    Card(
-                        onClick = onOpenWrapped,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(20.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            Icon(Icons.Rounded.Headphones, contentDescription = null)
-                            Column(Modifier.weight(1f)) {
-                                Text(stringResource(R.string.wrapped_title), style = MaterialTheme.typography.titleLarge)
-                                Text(stringResource(R.string.wrapped_discover_description), style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                    }
-                }
+            if (wrappedContent != null) {
+                item(key = "wrapped") { wrappedContent() }
             }
             for (section in layout.visible) {
                 when (section) {
