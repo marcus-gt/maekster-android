@@ -68,6 +68,10 @@ import com.subtracks.data.source.StarType
 import com.subtracks.data.sync.AutoSync
 import com.subtracks.data.sync.SyncManager
 import com.subtracks.data.sync.SyncNotifier
+import com.subtracks.data.wrapped.DeviceWrappedHistory
+import com.subtracks.data.wrapped.ListenBrainzHistoryStore
+import com.subtracks.data.wrapped.WrappedHistory
+import com.subtracks.data.wrapped.WrappedListenMatcher
 import com.subtracks.log.Log
 import com.subtracks.playback.InstantMixPlayer
 import com.subtracks.playback.MediaSessionConnection
@@ -142,6 +146,17 @@ fun appModule(
     val showMessage: (UiMessage) -> Unit = uiMessages::show
     single { uiMessages }
     single { createAndroidDatabase(context) }
+    single { DeviceWrappedHistory(get<SubtracksDatabase>().playEventDao()) }
+    single { OkHttpListenBrainzApi() }
+    single {
+        WrappedHistory(
+            account = get<ListenBrainzRepository>()::historyAccount,
+            history = ListenBrainzHistoryStore(get<OkHttpListenBrainzApi>(), context.cacheDir.resolve("wrapped-listens")),
+            match = WrappedListenMatcher(get<SubtracksDatabase>().libraryDao())::plays,
+            device = get(),
+            canFetch = { !get<UserPreferences>().offlineMode().first() && isNetworkAvailable(context) },
+        )
+    }
     single { http }
     single { serverHeaders }
     single { createUserPreferences(context) }
@@ -250,7 +265,7 @@ fun appModule(
         val sources = get<SourceRepository>()
         val library = get<LibraryRepository>()
         ListenBrainzRepository(
-            api = OkHttpListenBrainzApi(),
+            api = get<OkHttpListenBrainzApi>(),
             prefs = get(),
             credentials = get(),
             pending = get<SubtracksDatabase>().pendingListenDao(),
@@ -269,7 +284,7 @@ fun appModule(
             sink = get(),
             enabled = get<UserPreferences>().scrobbling(),
             scope = get(),
-            recordPlay = get<LibraryRepository>()::recordPlay,
+            recordPlay = get<LibraryRepository>()::bumpPlayCounts,
             listens = get<ListenBrainzRepository>(),
         ).also {
             it.attach(playback.state, playback.positionMs)
@@ -588,6 +603,25 @@ fun appModule(
             play = player::play,
             showMessage = showMessage,
             moodsAvailable = { id -> get<AudioMuseConfiguration>().observe(id).map { it.available } },
+        )
+    }
+    viewModel {
+        val sources = get<SourceRepository>()
+        com.subtracks.ui.discover.WrappedViewModel(
+            savedState = get(),
+            sources = sources,
+            history = get(),
+            library = get<SubtracksDatabase>().libraryDao(),
+            folders = get(),
+            online =
+                combine(sources.offline, networkAvailable(context.applicationContext)) { offline, connected ->
+                    !offline && connected
+                },
+            moodCache = get(),
+            moodFetcher = get(),
+            mixes = get<SubtracksDatabase>().mixDao(),
+            playback = get(),
+            showMessage = showMessage,
         )
     }
     viewModel { PinMenuViewModel(get()) }

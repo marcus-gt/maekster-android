@@ -30,6 +30,9 @@ import com.subtracks.data.model.Song
 import com.subtracks.data.model.SongDownload
 import com.subtracks.data.model.SongSearch
 import com.subtracks.data.model.Source
+import com.subtracks.data.wrapped.WrappedMatch
+import com.subtracks.data.wrapped.WrappedMatchCredits
+import com.subtracks.data.wrapped.WrappedMatchTitle
 import kotlinx.coroutines.flow.Flow
 
 internal const val PLAYLIST_SONGS_SELECT =
@@ -400,7 +403,7 @@ interface LibraryDao {
         populateArtistLibraries(sourceId)
     }
 
-    /** Snapshots a play of a mirrored song into `play_events`; an unknown song records nothing. */
+    /** Seeds a legacy, duration-only history row in database tests. */
     @Query(
         "INSERT INTO play_events (sourceId, songId, playedAt, title, artist, album, durationMs) " +
             "SELECT sourceId, id, :at, title, artist, album, " +
@@ -461,14 +464,13 @@ interface LibraryDao {
     ): List<String>
 
     // Counted locally when a scrobble is submitted, so the play sorts move before the next sync; the
-    // sync then overwrites with the server's own number. The play is also kept as a local event.
+    // sync then overwrites with the server's own number.
     @Transaction
-    suspend fun recordPlay(
+    suspend fun bumpPlayCounts(
         sourceId: Long,
         songId: String,
         at: Long,
     ) {
-        insertPlayEvent(sourceId, songId, at)
         bumpSongPlay(sourceId, songId, at)
         val albumId = albumIdForSong(sourceId, songId)
         if (albumId != null) bumpAlbumPlay(sourceId, albumId, at)
@@ -752,6 +754,39 @@ interface LibraryDao {
         afterId: String,
         limit: Int,
     ): List<String>
+
+    @Query(
+        """
+        SELECT id, title, musicBrainzId FROM library_songs
+        WHERE sourceId = :sourceId AND id > :afterId
+        ORDER BY id LIMIT :limit
+        """,
+    )
+    suspend fun wrappedMatchPage(
+        sourceId: Long,
+        afterId: String,
+        limit: Int,
+    ): List<WrappedMatchTitle>
+
+    @Query("SELECT id, artist, artistId, album, artists FROM library_songs WHERE sourceId = :sourceId AND id IN (:ids)")
+    suspend fun wrappedMatchCredits(
+        sourceId: Long,
+        ids: List<String>,
+    ): List<WrappedMatchCredits>
+
+    @Query(
+        """
+        SELECT song.id AS trackId, song.title, song.artist AS artistName, song.albumId, song.album AS albumTitle,
+               song.artistId, song.duration AS durationSeconds,
+               (SELECT genre FROM song_genres WHERE sourceId = song.sourceId AND songId = song.id
+                ORDER BY position LIMIT 1) AS genre
+        FROM songs song WHERE song.sourceId = :sourceId AND song.id IN (:ids)
+        """,
+    )
+    suspend fun visibleWrappedMatches(
+        sourceId: Long,
+        ids: List<String>,
+    ): List<WrappedMatch>
 
     @Query("SELECT id FROM library_songs WHERE sourceId = :sourceId AND id > :afterId ORDER BY id LIMIT :limit")
     suspend fun songIdsAfter(

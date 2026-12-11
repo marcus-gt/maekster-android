@@ -50,6 +50,9 @@ data class QueueItem(
     val albumContext: Boolean = false,
     val artists: List<ArtistRef> = emptyList(),
     val albumId: String? = null,
+    val sourceId: Long? = null,
+    val libraryId: String? = null,
+    val artistId: String? = null,
 )
 
 data class QueueContext(
@@ -194,11 +197,13 @@ class PlaybackController(
     /** The queue was built by the Queue Builder, so it refills from its own picks whatever the autoplay setting. */
     private var builtQueue = false
 
+    private var wrappedRadioSeeds = emptyList<String>()
+
     /** The queue is a [QueueCollection.finite] one (a Song Path), so nothing may extend it. */
     private var finiteQueue = false
 
-    /** Autoplay or a Queue Builder refill may extend the queue. */
-    private val refillActive: Boolean get() = !finiteQueue && (autoplayEnabled || (builtQueue && builtQueueRefill != null))
+    private val refillActive: Boolean
+        get() = !finiteQueue && (autoplayEnabled || (builtQueue && builtQueueRefill != null) || wrappedRadioSeeds.isNotEmpty())
     private var networkConnected = networkAvailableNow()
     private var autoplayJob: Job? = null
     private var autoplayAttempt: Triple<Long, Long, Long>? = null
@@ -1251,6 +1256,7 @@ class PlaybackController(
             builtQueueRefill?.takeIf { builtQueue }?.let { refill ->
                 { sourceId, excluded, downloadedOnly -> refill(sourceId, excluded, AutoplayRefill.BATCH_SIZE, downloadedOnly) }
             }
+        val periodSeeds = wrappedRadioSeeds
         val key = Triple(snap.version, position, playbackIntentVersion)
         if (autoplayAttempt == key) return
         autoplayJob?.cancel()
@@ -1258,7 +1264,7 @@ class PlaybackController(
         autoplayJob =
             scope.launch {
                 try {
-                    coordinator.extend(snap, position, offline || !networkConnected, ownPicks) { expected, sourceId, picks ->
+                    coordinator.extend(snap, position, offline || !networkConnected, ownPicks, periodSeeds) { expected, sourceId, picks ->
                         startLock.withLock {
                             if (!refillActive || autoplayAttempt != key || playbackIntentVersion != key.third ||
                                 currentPosition() != position || sourceRepository.activeSourceIdOnce() != sourceId ||
@@ -2209,7 +2215,9 @@ class PlaybackController(
     }
 
     private suspend fun updateQueueKind() {
-        val collection = queueRepository.sourceLabel()?.let(QueueCollection::fromStored)
+        val label = queueRepository.sourceLabel()
+        val collection = label?.let(QueueCollection::fromStored)
+        wrappedRadioSeeds = QueueCollection.wrappedRadioSeeds(label)
         builtQueue = collection == QueueCollection.QueueBuilder
         finiteQueue = collection?.finite == true
     }

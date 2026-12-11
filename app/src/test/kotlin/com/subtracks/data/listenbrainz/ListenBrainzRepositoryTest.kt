@@ -58,6 +58,16 @@ class ListenBrainzRepositoryTest {
         }
 
     @Test
+    fun publicHistoryRemainsConfiguredWhenScrobblingIsPaused() =
+        runTest {
+            assertEquals(null, repository.historyAccount())
+            repository.connect("secret", "https://lb.example.org/")
+            repository.setEnabled(false)
+
+            assertEquals(ListenBrainzHistoryAccount("https://lb.example.org", "listener"), repository.historyAccount())
+        }
+
+    @Test
     fun anInvalidOrUncheckableTokenStoresNothing() =
         runTest {
             api.validation = TokenValidation(false, null)

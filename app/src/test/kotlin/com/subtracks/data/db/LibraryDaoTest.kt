@@ -272,7 +272,7 @@ class LibraryDaoTest {
             dao.upsertAlbums(listOf(album(sourceId, "al-1", "Album", year = null, starred = null)))
             dao.upsertSongs(listOf(song(sourceId, "s1", "One", starred = null)))
 
-            dao.recordPlay(sourceId, "s1", 500)
+            dao.bumpPlayCounts(sourceId, "s1", 500)
 
             assertEquals(1L, dao.songOnce(sourceId, "s1")!!.playCount)
             assertEquals(500L, dao.songOnce(sourceId, "s1")!!.played)
@@ -281,7 +281,7 @@ class LibraryDaoTest {
             assertEquals(1L, dao.artistOnce(sourceId, "ar-1")!!.playCount)
             assertEquals(500L, dao.artistOnce(sourceId, "ar-1")!!.played)
 
-            dao.recordPlay(sourceId, "s1", 100)
+            dao.bumpPlayCounts(sourceId, "s1", 100)
 
             assertEquals(2L, dao.songOnce(sourceId, "s1")!!.playCount)
             assertEquals(500L, dao.songOnce(sourceId, "s1")!!.played)
@@ -973,8 +973,8 @@ class LibraryDaoTest {
             val dao = db.libraryDao()
             dao.upsertSongs(listOf(song(sourceId, "s1", "One", starred = null)))
 
-            dao.recordPlay(sourceId, "s1", 1_700_000_000)
-            dao.recordPlay(sourceId, "unknown", 1_700_000_100)
+            dao.insertPlayEvent(sourceId, "s1", 1_700_000_000)
+            dao.insertPlayEvent(sourceId, "unknown", 1_700_000_100)
             dao.deleteSongs(sourceId, listOf("s1"))
 
             val events = db.playEventDao().between(sourceId, 0, Long.MAX_VALUE)
@@ -995,9 +995,9 @@ class LibraryDaoTest {
             val other = source()
             val dao = db.libraryDao()
             dao.upsertSongs(listOf(song(sourceId, "s1", "One", starred = null), song(other, "s1", "Other", starred = null)))
-            dao.recordPlay(sourceId, "s1", 100)
-            dao.recordPlay(sourceId, "s1", 200)
-            dao.recordPlay(other, "s1", 150)
+            dao.insertPlayEvent(sourceId, "s1", 100)
+            dao.insertPlayEvent(sourceId, "s1", 200)
+            dao.insertPlayEvent(other, "s1", 150)
 
             assertEquals(listOf(100L), db.playEventDao().between(sourceId, 100, 200).map { it.playedAt })
             assertEquals(listOf("Other"), db.playEventDao().between(other, 0, 1_000).map { it.title })

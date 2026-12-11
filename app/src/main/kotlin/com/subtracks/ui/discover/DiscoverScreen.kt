@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
@@ -31,8 +32,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,16 +60,22 @@ import com.subtracks.ui.theme.rememberArtworkColors
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
-fun DiscoverRoute(
+internal fun DiscoverRoute(
     onOpenSettings: () -> Unit,
+    onOpenWrapped: () -> Unit,
+    onWrappedPeriod: (String) -> Unit,
+    onWrappedStory: (Int) -> Unit,
     viewModel: DiscoverViewModel = koinViewModel(),
     freshViewModel: FreshReleasesViewModel = koinViewModel(),
+    wrappedViewModel: WrappedViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val fresh by freshViewModel.state.collectAsStateWithLifecycle()
     val layout by viewModel.layout.collectAsStateWithLifecycle()
     val startingMood by viewModel.startingMood.collectAsStateWithLifecycle()
+    val today = wrappedViewModel.today
+    val firstWrappedYear by wrappedViewModel.firstYear.collectAsStateWithLifecycle(initialValue = today.year)
     val songPath = if (DiscoverShelf.SongPath in layout.visible) rememberSongPathCard(viewModel) else null
     DiscoverScreen(
         state,
@@ -81,6 +91,15 @@ fun DiscoverRoute(
         startingMood = startingMood,
         onMood = viewModel::moodRadio,
         songPathContent = songPath,
+        wrappedContent = {
+            WrappedShelf(
+                firstWrappedYear,
+                today,
+                onOpenWrapped,
+                { onWrappedPeriod(it.toStringKey()) },
+                onWrappedStory,
+            )
+        },
     )
 }
 
@@ -104,14 +123,30 @@ fun DiscoverScreen(
     startingMood: RadioMood? = null,
     onMood: (RadioMood) -> Unit = {},
     songPathContent: (@Composable () -> Unit)? = null,
+    wrappedContent: (@Composable () -> Unit)? = null,
 ) {
+    val listState = rememberLazyListState()
+    // Wrapped is hidden offline. When it returns above a list scrolled to the top, keep the top in view instead
+    // of the item LazyColumn would otherwise keep anchored.
+    val showWrapped = wrappedContent != null && !state.offline
+    var wrappedShown by remember { mutableStateOf(showWrapped) }
+    SideEffect {
+        if (showWrapped && !wrappedShown && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+            listState.requestScrollToItem(0)
+        }
+        wrappedShown = showWrapped
+    }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text(stringResource(R.string.discover_title)) }, actions = { SettingsAction(false, onOpenSettings) })
         LazyColumn(
             modifier = Modifier.testTag("discoverList"),
+            state = listState,
             contentPadding = PaddingValues(vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
+            if (showWrapped) {
+                item(key = "wrapped") { wrappedContent() }
+            }
             for (section in layout.visible) {
                 when (section) {
                     DiscoverShelf.FreshReleases -> {

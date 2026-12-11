@@ -57,6 +57,7 @@ class QueueSourceTypeTest {
                 QueueCollection.MoodWorkout to "Workout radio",
                 QueueCollection.MoodChill to "Chill radio",
                 QueueCollection.MoodFocus to "Focus radio",
+                QueueCollection.WrappedRadio to "Wrapped Radio",
                 QueueCollection.SongPath to "Song Path",
             )
         assertEquals(QueueCollection.entries.toSet(), expected.keys)

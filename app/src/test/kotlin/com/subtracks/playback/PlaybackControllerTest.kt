@@ -82,6 +82,7 @@ class PlaybackControllerTest {
     private lateinit var controller: PlaybackController
     private val messages = CopyOnWriteArrayList<String>()
     private var autoplayGenerate: suspend () -> List<String> = { emptyList() }
+    private val autoplaySeeds = CopyOnWriteArrayList<Pair<String, Boolean>>()
     private var builtRefill: suspend () -> List<String> = { emptyList() }
     private val builtRefillExclusions = CopyOnWriteArrayList<Set<String>>()
     private val networkAvailable = MutableStateFlow(true)
@@ -129,7 +130,10 @@ class PlaybackControllerTest {
                 networkAvailable = networkAvailable,
                 autoplayPreference = prefs.autoplaySimilar(),
                 autoplayFactory = { enabled ->
-                    AutoplayRefill(queues, db.mixDao(), { _, _, _ -> autoplayGenerate() }, enabled, sources::activeSourceIdOnce)
+                    AutoplayRefill(queues, db.mixDao(), { _, seed, downloadedOnly ->
+                        autoplaySeeds += seed to downloadedOnly
+                        autoplayGenerate()
+                    }, enabled, sources::activeSourceIdOnce)
                 },
                 builtQueueRefill = { _, excluded, _, _ ->
                     builtRefillExclusions += excluded
@@ -282,6 +286,35 @@ class PlaybackControllerTest {
         runBlocking { prefs.setAutoplaySimilar(true) }
         await { runBlocking { queues.snapshot().size } == 3L }
         assertTrue(similarCalls > 0)
+    }
+
+    @Test
+    fun restoredWrappedRadioRefillsFromPeriodSeedsWithAutoplayOff() {
+        seedAlbum(20, sourceId = 1)
+        autoplayGenerate = { listOf("s1", "s12") }
+        runBlocking {
+            queues.replace(
+                listOf(queues.songEntry(1, "s1"), queues.songEntry(1, "s2")),
+                sourceLabel = QueueCollection.wrappedRadioLabel(listOf("missing", "s3")),
+            )
+            queues.setCursor(0)
+        }
+
+        controller.connect()
+        await { controller.ready.value }
+        controller.playAt(1)
+
+        await { runBlocking { queues.snapshot().size } == 3L }
+        assertTrue(autoplaySeeds.isNotEmpty())
+        assertTrue(autoplaySeeds.all { it == ("s3" to false) })
+        assertEquals(
+            "s12",
+            runBlocking { queues.itemAt(queues.snapshot(), 2)?.song?.id },
+        )
+        assertEquals(
+            SourceHeading("Wrapped Radio"),
+            runBlocking { controller.sourceHeading(controller.state.value.context, resources, generated = true) },
+        )
     }
 
     @Test

@@ -162,7 +162,7 @@ class SmartShuffleTest {
             }
         }
         // The last play seeds recent taste (artist "taste", genre "Jazz") and is itself left out.
-        dao.recordPlay(sourceId, "played", 1_000)
+        dao.insertPlayEvent(sourceId, "played", 1_000)
     }
 
     private fun song(

@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -72,6 +73,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.dialog
 import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
@@ -164,6 +166,11 @@ private object Routes {
     // Not under library/, which LIBRARY_LIST would match.
     const val FAVORITES = "favorites"
     const val COLLECTION = "collection/{kind}/{name}?mode={mode}&style={style}"
+    const val WRAPPED = "wrapped"
+    const val WRAPPED_STATS = "wrapped/recap"
+    const val WRAPPED_STORY = "wrapped/story"
+    const val WRAPPED_RECAP = "$WRAPPED_STATS?wrappedPeriod={wrappedPeriod}"
+
     const val SETTINGS = "settings"
     const val SETTINGS_PAGE = "settings/{page}"
     const val DOWNLOADS = "downloads"
@@ -177,6 +184,10 @@ private object Routes {
     const val HOME_GENRE = "home/genre/{genre}"
     const val HOME_DECADE = "home/decade/{decade}"
     const val HOME_DOWNLOADED = "home/downloaded/{kind}"
+
+    fun wrappedRecap(period: String) = "$WRAPPED_STATS?wrappedPeriod=$period"
+
+    fun wrappedStory(year: Int) = "$WRAPPED_STORY/$year"
 
     fun album(
         id: String,
@@ -507,8 +518,50 @@ private fun MainNavigation() {
                     ) {
                         navigation(startDestination = TopLevelTab.Discover.root, route = TopLevelTab.Discover.graph) {
                             composable(TopLevelTab.Discover.root) {
+                                com.subtracks.ui.discover.DiscoverRoute(
+                                    onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                                    onOpenWrapped = { navController.navigate(Routes.WRAPPED) { launchSingleTop = true } },
+                                    onWrappedPeriod = { navController.navigate(Routes.wrappedRecap(it)) { launchSingleTop = true } },
+                                    onWrappedStory = { navController.navigate(Routes.wrappedStory(it)) { launchSingleTop = true } },
+                                )
+                            }
+                            composable(Routes.WRAPPED) {
+                                com.subtracks.ui.discover.WrappedYearsRoute(
+                                    onBack = { navController.popBackStack() },
+                                    onPeriod = { navController.navigate(Routes.wrappedRecap(it)) { launchSingleTop = true } },
+                                    onStats = { navController.navigate(Routes.WRAPPED_STATS) { launchSingleTop = true } },
+                                    onStory = { navController.navigate(Routes.wrappedStory(it)) { launchSingleTop = true } },
+                                )
+                            }
+                            dialog(
+                                route = "${Routes.WRAPPED_STORY}/{wrappedStoryYear}",
+                                dialogProperties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+                            ) { entry ->
+                                val year = requireNotNull(entry.arguments?.getString("wrappedStoryYear")).toInt()
                                 com.subtracks.ui.discover
-                                    .DiscoverRoute(onOpenSettings = { navController.navigate(Routes.SETTINGS) })
+                                    .WrappedStoryRoute(year, onClose = { navController.popBackStack() })
+                            }
+                            composable(
+                                route = Routes.WRAPPED_RECAP,
+                                arguments =
+                                    listOf(
+                                        navArgument("wrappedPeriod") {
+                                            type = NavType.StringType
+                                            nullable = true
+                                            defaultValue = null
+                                        },
+                                    ),
+                            ) {
+                                com.subtracks.ui.discover
+                                    .WrappedRoute(
+                                        onBack = { navController.popBackStack() },
+                                        onArtist = { id ->
+                                            navigateDetail(Routes.ARTIST_DETAIL, "artistId", id, Routes.artist(id))
+                                        },
+                                        onAlbum = { id ->
+                                            navigateDetail(Routes.ALBUM_DETAIL, "albumId", id, Routes.album(id))
+                                        },
+                                    )
                             }
                         }
                         navigation(startDestination = Routes.HOME, route = TopLevelTab.Home.graph) {

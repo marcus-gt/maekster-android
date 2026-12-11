@@ -113,6 +113,23 @@ class AutoplayRefillTest {
             )
         }
 
+    @Test fun wrappedRadioRefillOfflineUsesOnlyDownloadedCandidates() =
+        runTest {
+            enabled = false
+            db.downloadDao().upsert(SongDownload(sourceId, "s20", DownloadStatus.Completed))
+            generate = { listOf("s19", "s20", "s21") }
+            assertTrue(refill().extend(queue.snapshot(), 1, downloadedOnly = true, periodSeeds = listOf("s19")))
+            assertEquals(
+                "s20",
+                queue
+                    .snapshot()
+                    .entries
+                    .last()
+                    .entry.refId,
+            )
+            assertEquals(18L, queue.snapshot().size)
+        }
+
     @Test fun inFlightWorkIsCoalescedAndDisablingDiscardsItsResult() =
         runTest {
             val waiting = CompletableDeferred<Unit>()
