@@ -116,6 +116,12 @@ A separate track lets users turn server libraries on and off (parent #74, slices
 `feature/library-selection`). Its [roadmap table](docs/ANDROID_ROADMAP.md#post-m4--library-selection-server-libraries-on-and-off)
 is the tracker. Start from the [starter handoff](docs/handoffs/LIB-library-selection-starter.md).
 
+### Casting track
+
+Casting to speakers through the owner's Music Assistant (parent #3, slices CAST-00 to CAST-15, branch
+`feature/casting`). Its [roadmap table](docs/ANDROID_ROADMAP.md#post-m4--casting-to-speakers-through-music-assistant)
+is the tracker. Start from the [starter handoff](docs/handoffs/CAST-starter.md); the plan was approved on 11 Dec 2026.
+
 ### Current release-readiness handoff
 
 Milestone 4 is limited to M4.8 GrapheneOS, M4.10 background reliability, M4.9 core accessibility,

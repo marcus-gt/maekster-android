@@ -879,7 +879,7 @@ are recorded in the [M4 handoff](handoffs/M4-release-readiness.md). The four rel
 | P2 | M4.2 | [Tablet and foldable layouts](https://github.com/marcus-gt/maekster-android/issues/21) |
 | P2 | M4.3 | [Home-screen widget](https://github.com/marcus-gt/maekster-android/issues/22) |
 | P2 | M4.5 | [Android Auto and Automotive](https://github.com/marcus-gt/maekster-android/issues/23) |
-| P2 | M4.7 | [Casting, external playback and BluOS/Navidrome investigation](https://github.com/marcus-gt/maekster-android/issues/3) |
+| P2 | M4.7 | [Casting, external playback and BluOS/Navidrome investigation](https://github.com/marcus-gt/maekster-android/issues/3); planned as the [casting track](#post-m4--casting-to-speakers-through-music-assistant) |
 | P2 | M4.4 | [Advanced shortcuts and automation](https://github.com/marcus-gt/maekster-android/issues/24) |
 | P2 | M4.11 | [F-Droid](https://github.com/marcus-gt/maekster-android/issues/25) and [Google Play](https://github.com/marcus-gt/maekster-android/issues/26) |
 | P2 | M4.9 | [Advanced accessibility](https://github.com/marcus-gt/maekster-android/issues/27) |
@@ -1015,6 +1015,40 @@ in table order; each issue states its gate, acceptance criteria and handoff name
 | LIB-08 | [Server-backed features stay within enabled libraries](https://github.com/marcus-gt/maekster-android/issues/87) | LIB-05 | Complete |
 | LIB-09 | [Audit, docs and device check](https://github.com/marcus-gt/maekster-android/issues/88) | LIB-06 to LIB-08 | In progress |
 
+## Post-M4 — Casting to speakers through Music Assistant
+
+[Issue #3](https://github.com/marcus-gt/maekster-android/issues/3) is the parent (former M4.7, D16). The owner runs
+Music Assistant (MA) 2.10.16 next to Navidrome, with BluOS speakers, and chose it as the casting path on 11 Dec 2026:
+no Google Cast and no Play Services. While casting, MA owns the queue. The app sends commands and redraws from MA's
+state and events; "switch back to this phone" resumes locally at MA's track and position. The spec is
+`docs/references/music-assistant/CAST_API.md` (source of truth, MA 2.10.16 only). The
+[starter handoff](handoffs/CAST-starter.md) holds the architecture (proposed D22), UI, rules, owner decisions, the
+prompt for a new agent session and the workflow. **This table is the progress tracker.** Status values are the same
+as UX polish 3. Each issue states its gate, acceptance criteria and handoff name.
+
+**Plan status: approved by the owner (11 Dec 2026).** Casting is
+off by default behind a settings switch. Branch `feature/casting` (created 11 Dec 2026 from `origin/main` at
+`8e18fa42`, no upstream). One slice per session, in table order.
+
+| Slice | GitHub issue | Gate | Status |
+|---|---|---|---|
+| CAST-00 | [Reference files, licences and redaction](https://github.com/marcus-gt/maekster-android/issues/91) | Plan approved (done, 11 Dec 2026) | Complete |
+| CAST-01 | [Music Assistant protocol client and fake](https://github.com/marcus-gt/maekster-android/issues/92) | CAST-00 | Not started |
+| CAST-02 | [Settings toggle, server URL and token](https://github.com/marcus-gt/maekster-android/issues/93) | CAST-01 | Not started |
+| CAST-03 | [One Music Assistant connection and speaker state](https://github.com/marcus-gt/maekster-android/issues/94) | CAST-02 | Not started |
+| CAST-04 | [Map MA's queue to library items and keep the position](https://github.com/marcus-gt/maekster-android/issues/95) | CAST-03 | Not started |
+| CAST-05 | ["Play on" sheet and the playback target](https://github.com/marcus-gt/maekster-android/issues/96) (scrobbling silenced while casting) | CAST-04 | Not started |
+| CAST-06 | [Transport while casting](https://github.com/marcus-gt/maekster-android/issues/97) | CAST-05 | Not started |
+| CAST-07 | [Play and enqueue while casting](https://github.com/marcus-gt/maekster-android/issues/98) | CAST-06 | Not started |
+| CAST-08 | [Switch back to this phone](https://github.com/marcus-gt/maekster-android/issues/99) | CAST-07 | Not started |
+| CAST-09 | [Speaker and group volume](https://github.com/marcus-gt/maekster-android/issues/113) | CAST-05 | Not started |
+| CAST-10 | [Media session, notification and volume keys while casting](https://github.com/marcus-gt/maekster-android/issues/115) | CAST-08, CAST-09 | Not started |
+| CAST-11 | [Setting for stopping music on swipe-away](https://github.com/marcus-gt/maekster-android/issues/116) (changes D8) | CAST-10 | Not started |
+| CAST-12 | [Move the queue to another speaker](https://github.com/marcus-gt/maekster-android/issues/117) | CAST-07 | Not started |
+| CAST-13 | [Group speakers safely](https://github.com/marcus-gt/maekster-android/issues/118) | CAST-09, CAST-12 | Not started |
+| CAST-14 | [Cast plays in local history](https://github.com/marcus-gt/maekster-android/issues/119) | CAST-05 | Not started |
+| CAST-15 | [Error states, docs and live check](https://github.com/marcus-gt/maekster-android/issues/120) | CAST-00 to CAST-14 | Not started |
+
 ---
 
 ## Product decisions
@@ -1030,7 +1064,7 @@ All decided on 10 November 2026.
 | D5 | Default URL scheme when omitted | **Agreed.** `https://`, plus the HTTP warning |
 | D6 | Search history storage | **Agreed.** Room per source (cascade on server delete) |
 | D7 | Persistent stream cache (iOS-style LRU replay cache) | **Agreed.** Keep the scratch cache for now; persistent cache after M2 (issue #2) |
-| D8 | Swipe app away from recents | **Changed 23 Nov 2026 (owner, after phone testing):** swiping the app away always pauses playback and stops the service, as Spotify does. The queue and position stay saved for the app and the Resume shortcut. Previously (10 Nov): keep playing if playing; stop only when paused |
+| D8 | Swipe app away from recents | **Changed 23 Nov 2026 (owner, after phone testing):** swiping the app away always pauses playback and stops the service, as Spotify does. The queue and position stay saved for the app and the Resume shortcut. Previously (10 Nov): keep playing if playing; stop only when paused. **To become a setting (owner, 11 Dec 2026; [CAST-11](https://github.com/marcus-gt/maekster-android/issues/116)):** "Stop music when the app is swiped away", on by default (today's behaviour, and while casting it pauses the speakers too); off keeps the music playing on the phone or the speakers |
 | D9 | On-demand server calls for Instant Mix, similar songs and lyrics | **Agreed.** Browsing reads the local mirror. Explicit actions may call the server, with Room caching and offline fallbacks (see `FEATURE_PARITY.md` C1 and principle 5). [UX-19](https://github.com/marcus-gt/maekster-android/issues/49) also fetches top songs on artist page open when online, as on iOS. Results are cached in Room per source and artist and joined to the mirror. Offline, only completed downloads from that cache are shown. At the owner's request in #45, [UX-21](https://github.com/marcus-gt/maekster-android/issues/51) also loads similar artists on artist page open, with the existing 24-hour per-source and per-artist Room cache and cached results available offline. |
 | D10 | Third-party lookups (external artist images, MusicBrainz fresh releases) | **Agreed.** Opt-in per integration, disclosed in Privacy. Exception (20 Nov 2026, [UX-26](https://github.com/marcus-gt/maekster-android/issues/56)): LRCLIB lyrics are **on by default**, as on iOS, so Auto falls back to LRCLIB when the server's lyrics are plain or missing; "Allow LRCLIB lookups" turns it off and an explicit choice is kept. Disclosed in Settings > Lyrics and `PRIVACY.md` |
 | D11 | Lidarr | **Out of scope.** Legacy from Mixtape and unused in the iOS product; M3.7 dropped |
@@ -1038,7 +1072,8 @@ All decided on 10 November 2026.
 | D13 | Multi-server UI | **Keep.** The existing Android server list and switching stay; the feature is wanted on iOS later too |
 | D14 | Translations | **English only.** No translation workflow; the 27 inherited partial locales are removed in M1.1 |
 | D15 | Crossfade | **Agreed.** Prototype in M3.8, drop if it compromises gapless. On hold since 16 Nov 2026 (issue #13) |
-| D16 | Casting | **Wanted, later.** Deferred to Post-M4 (former M4.7, issue #3); ordinary playback must never depend on Play Services |
+| D16 | Casting | **Wanted, later.** Deferred to Post-M4 (former M4.7, issue #3); ordinary playback must never depend on Play Services. **Approach chosen (owner, 11 Dec 2026):** through the owner's self-hosted Music Assistant to BluOS speakers, no Google Cast; plan in the [casting track](#post-m4--casting-to-speakers-through-music-assistant) |
+| D22 | Casting architecture ([#3](https://github.com/marcus-gt/maekster-android/issues/3)) | **Agreed (owner approved the plan, 11 Dec 2026).** A `PlaybackTarget` (this phone or a speaker) owned by `PlaybackController`, which routes commands to an app-scoped `CastSession` while casting and to the local window otherwise. An MA-backed Media3 `SimpleBasePlayer` is swapped into the existing `MediaSession` for system surfaces only. Starting an album mid-way uses `start_item` (earlier tracks dropped). Details and alternatives in the [starter handoff](handoffs/CAST-starter.md#architecture-d22) |
 | D17 | Internet radio | **Dropped (16 Nov 2026).** Not needed; M3.9 is skipped |
 | D19 | Home-screen widget toolkit ([UX-32](https://github.com/marcus-gt/maekster-android/issues/22)) | **Agreed (24 Nov 2026).** Plain `AppWidgetProvider` + `RemoteViews`, no Glance: no new dependency or background worker, updates only on player changes. Revisit Glance if widgets grow (lists, several layouts). Revisited 26 Nov 2026 for the widget family (#62): still `RemoteViews`, with `RemoteCollectionItems` for lists |
 | D20 | Android versions for the new widgets ([#62](https://github.com/marcus-gt/maekster-android/issues/62)) | **Agreed (26 Nov 2026).** Android 12+ (API 31) only for the widgets added in wave W; no `core-remoteviews` backport. The UX-32 Now Playing widget keeps working on older versions |
