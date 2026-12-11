@@ -911,4 +911,24 @@
     <string name="audiomuse_remove">Remove AudioMuse</string>
     <string name="audiomuse_remove_title">Remove AudioMuse settings?</string>
     <string name="audiomuse_remove_body">Removes the AudioMuse URL and token for this music server.</string>
+    <string name="music_assistant_title">Music Assistant</string>
+    <string name="music_assistant_summary">Speaker casting</string>
+    <string name="music_assistant_enabled">Cast to speakers</string>
+    <string name="music_assistant_url">Server URL</string>
+    <string name="music_assistant_token">Music Assistant token</string>
+    <string name="music_assistant_token_hint">Paste a long-lived token from your Music Assistant account with the user role.</string>
+    <string name="music_assistant_test">Test connection</string>
+    <string name="music_assistant_testing">Testing connection…</string>
+    <string name="music_assistant_disconnect">Disconnect</string>
+    <string name="music_assistant_needs_token">Casting needs a new token</string>
+    <string name="music_assistant_invalid_url">Enter a valid Music Assistant server URL.</string>
+    <string name="music_assistant_unreachable">Could not reach Music Assistant. Check the address and your network.</string>
+    <string name="music_assistant_save_failed">Could not save the Music Assistant settings.</string>
+    <string name="music_assistant_no_source">Select a music server before testing the connection.</string>
+    <string name="music_assistant_other_source">Casting is configured for another music server.</string>
+    <string name="music_assistant_connected_server">Connected to %1$s · %2$s</string>
+    <string name="music_assistant_connected_user">%1$s · role: %2$s</string>
+    <string name="music_assistant_saved_user">Connected as %1$s</string>
+    <string name="music_assistant_unknown">Unknown</string>
+    <string name="music_assistant_schema_note">Server schema %1$s differs from the expected schema %2$d.</string>
 </resources>

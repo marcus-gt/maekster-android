@@ -40,6 +40,8 @@ import com.subtracks.data.mix.SimilarSongs
 import com.subtracks.data.mix.SmartShuffle
 import com.subtracks.data.model.DownloadList
 import com.subtracks.data.model.Song
+import com.subtracks.data.musicassistant.MusicAssistantSettingsRepository
+import com.subtracks.data.musicassistant.OkHttpMusicAssistantApi
 import com.subtracks.data.musicbrainz.FreshReleases
 import com.subtracks.data.musicbrainz.FreshReleasesRefresher
 import com.subtracks.data.musicbrainz.MusicBrainz
@@ -110,6 +112,7 @@ import com.subtracks.ui.settings.AddSourceViewModel
 import com.subtracks.ui.settings.AudioMuseSettingsViewModel
 import com.subtracks.ui.settings.CoilArtworkCache
 import com.subtracks.ui.settings.ListenBrainzSettingsViewModel
+import com.subtracks.ui.settings.MusicAssistantSettingsViewModel
 import com.subtracks.ui.settings.QuickPlaylistsSettingsViewModel
 import com.subtracks.ui.settings.SettingsViewModel
 import com.subtracks.ui.settings.StorageViewModel
@@ -680,6 +683,11 @@ fun appModule(
             },
         )
     }
+    single {
+        val sources = get<SourceRepository>()
+        MusicAssistantSettingsRepository(get(), get(), sources::activeSourceIdOnce) { OkHttpMusicAssistantApi() }
+    }
+    viewModel { MusicAssistantSettingsViewModel(get()) }
     viewModel { ListenBrainzSettingsViewModel(get()) }
     single { AudioMuseConfiguration(get<SubtracksDatabase>().audioMuseConfigDao(), get()) }
     // Denied until the active source and effective connectivity are known.

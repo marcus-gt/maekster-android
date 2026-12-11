@@ -37,6 +37,15 @@ endpoints (song IDs or a mood) and the requested length. The picker searches the
 
 Opening a fresh release takes you to its page on `musicbrainz.org` in your browser.
 
+## Optional self-hosted Music Assistant
+
+Casting is off by default. In Settings > Integrations > Music Assistant, "Test connection" opens
+a temporary WebSocket to the address you enter and sends your Music Assistant token to authenticate.
+The test reads the server version and the token's account name and role. The token is encrypted on
+the device and the connection is bound to the active music server. The test sends no music server
+credentials, listening history or library data. Turning casting off or using Disconnect sends no
+authentication request. Disconnect removes the saved Music Assistant settings.
+
 ## Contact
 
 If you have any questions about this policy, you may contact me at: subtracks(@)functionkey(.)xyz

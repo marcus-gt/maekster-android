@@ -147,6 +147,7 @@ private enum class SettingsDialog {
     Lyrics,
     QuickPlaylists,
     ListenBrainz,
+    MusicAssistant,
     AudioMuse,
 }
 
@@ -544,6 +545,13 @@ fun SettingsScreen(
                 SettingsPage.Integrations -> {
                     item {
                         ValueRow(
+                            title = stringResource(R.string.music_assistant_title),
+                            value = stringResource(R.string.music_assistant_summary),
+                            onClick = { dialog = SettingsDialog.MusicAssistant },
+                        )
+                    }
+                    item {
+                        ValueRow(
                             title = stringResource(R.string.listenbrainz_title),
                             value = listenBrainzSummary(listenBrainz),
                             onClick = { dialog = SettingsDialog.ListenBrainz },
@@ -734,6 +742,10 @@ fun SettingsScreen(
             activeSourceId?.let { sourceId ->
                 AudioMuseSettingsRoute(sourceId, sources.firstOrNull { it.id == sourceId }?.name.orEmpty()) { dialog = null }
             }
+        }
+
+        SettingsDialog.MusicAssistant -> {
+            MusicAssistantSettingsRoute(activeSourceId, onDismiss = { dialog = null })
         }
 
         SettingsDialog.ListenBrainz -> {

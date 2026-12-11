@@ -301,6 +301,73 @@ class UserPreferences(
 
     private val scrobblingKey = booleanPreferencesKey("scrobbling")
 
+    fun musicAssistant(): Flow<MusicAssistantSettings> =
+        store.data
+            .map { prefs ->
+                MusicAssistantSettings(
+                    enabled = prefs[maEnabledKey] ?: false,
+                    url = prefs[maUrlKey].orEmpty(),
+                    sourceId = prefs[maSourceKey],
+                    username = prefs[maUserKey],
+                    preferredGroupLeader = prefs[maLeaderKey],
+                    tokenCiphertext = prefs[maTokenKey],
+                )
+            }.distinctUntilChanged()
+
+    suspend fun setMusicAssistantEnabled(enabled: Boolean) {
+        store.edit { it[maEnabledKey] = enabled }
+    }
+
+    suspend fun setMusicAssistantAccount(
+        url: String,
+        sourceId: Long,
+        username: String?,
+        tokenCiphertext: String,
+    ): Boolean {
+        var saved = false
+        store.edit { prefs ->
+            if (prefs[maEnabledKey] == true) {
+                if (prefs[maUrlKey] != url || prefs[maSourceKey] != sourceId) prefs.remove(maLeaderKey)
+                prefs[maUrlKey] = url
+                prefs[maSourceKey] = sourceId
+                if (username == null) prefs.remove(maUserKey) else prefs[maUserKey] = username
+                prefs[maTokenKey] = tokenCiphertext
+                saved = true
+            }
+        }
+        return saved
+    }
+
+    suspend fun setMusicAssistantPreferredGroupLeader(playerId: String?) {
+        store.edit { prefs ->
+            if (playerId == null) prefs.remove(maLeaderKey) else prefs[maLeaderKey] = playerId
+        }
+    }
+
+    suspend fun rejectMusicAssistantToken(ciphertext: String) {
+        store.edit { prefs ->
+            if (prefs[maTokenKey] == ciphertext) prefs.remove(maTokenKey)
+        }
+    }
+
+    suspend fun clearMusicAssistantAccount() {
+        store.edit { prefs ->
+            prefs[maEnabledKey] = false
+            prefs.remove(maUrlKey)
+            prefs.remove(maSourceKey)
+            prefs.remove(maUserKey)
+            prefs.remove(maLeaderKey)
+            prefs.remove(maTokenKey)
+        }
+    }
+
+    private val maEnabledKey = booleanPreferencesKey("music_assistant_enabled")
+    private val maUrlKey = stringPreferencesKey("music_assistant_url")
+    private val maSourceKey = longPreferencesKey("music_assistant_source")
+    private val maUserKey = stringPreferencesKey("music_assistant_username")
+    private val maLeaderKey = stringPreferencesKey("music_assistant_preferred_leader")
+    private val maTokenKey = stringPreferencesKey("music_assistant_token")
+
     fun listenBrainz(): Flow<ListenBrainzSettings> =
         store.data.map { prefs ->
             ListenBrainzSettings(
