@@ -39,6 +39,13 @@ class WrappedHistoryTest {
     private val device =
         DeviceWrappedHistory(
             object : PlayEventDao {
+                override suspend fun insert(event: PlayEvent) = error("Unexpected device write")
+
+                override suspend fun firstGenre(
+                    sourceId: Long,
+                    songId: String,
+                ): String = error("Unexpected device read")
+
                 override suspend fun between(
                     sourceId: Long,
                     from: Long,
