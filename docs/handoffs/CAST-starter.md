@@ -1,8 +1,8 @@
 # Casting through Music Assistant: starter handoff
 
 **Status: PLAN APPROVED (11 Dec 2026). CAST-00 complete (reference files redacted and licensed, see
-[its handoff](CAST-00-references.md)).** No app code has changed. Next: CAST-01
-([#92](https://github.com/marcus-gt/maekster-android/issues/92)). Parent issue: [#3](https://github.com/marcus-gt/maekster-android/issues/3)
+[its handoff](CAST-00-references.md)). CAST-01 complete (MA client and fake, [its handoff](CAST-01-client.md)).**
+Next: CAST-02 ([#93](https://github.com/marcus-gt/maekster-android/issues/93)). Parent issue: [#3](https://github.com/marcus-gt/maekster-android/issues/3)
 (former M4.7, D16), with one sub-issue per slice. Progress tracker: the
 [roadmap table](../ANDROID_ROADMAP.md#post-m4--casting-to-speakers-through-music-assistant).
 To start or resume a session, give the agent the [prompt below](#prompt-for-a-new-agent-session).
@@ -147,8 +147,8 @@ kitchen and bathroom at 5 or lower, set before playing anything, and never send 
 - **Branch:** `feature/casting`, created 11 Dec 2026 from `origin/main` at `8e18fa42`, with no upstream on purpose:
   never push it; the owner pushes and opens the PR. Don't build this track on any other branch. One agent per working
   directory.
-- **Plan docs not yet committed:** `CLAUDE.md`, `docs/ANDROID_ROADMAP.md` and this handoff are uncommitted on the
-  branch, and `docs/references/music-assistant/` is untracked. Never commit that folder before CAST-00's redaction.
+- **Plan docs committed** on the branch with CAST-00 (11 Dec 2026), including the redacted
+  `docs/references/music-assistant/`. Never commit the unredacted originals, which live outside the repository.
 - **Slices:** one per session, in table order, only when the gate in its issue is met. At the first checkpoint create
   `docs/handoffs/CAST-<nn>-<topic>.md` (the name is in the issue) with the acceptance criteria as a checklist, and set
   the roadmap status to In progress in the same edit. Update the handoff after every meaningful step.
@@ -209,5 +209,5 @@ phone (GrapheneOS, Tailscale on) and a nightly build.
 
 ## Next action
 
-Start CAST-01 ([#92](https://github.com/marcus-gt/maekster-android/issues/92)) in a new session with the prompt
-above.
+Start CAST-02 ([#93](https://github.com/marcus-gt/maekster-android/issues/93)) in a new session with the prompt
+above. CAST-00 and CAST-01 are complete and committed on `feature/casting` (not pushed).

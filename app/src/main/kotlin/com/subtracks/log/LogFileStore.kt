@@ -180,18 +180,43 @@ private val URL_PARAM = Regex("([?&](?:u|p|s|t|apiKey|token)=)[^&\\s]+", RegexOp
 // The credential after an HTTP auth scheme, wherever it appears (a header dump, an exception message).
 private val AUTH_SCHEME = Regex("\\b(Bearer|Basic)\\s+[A-Za-z0-9._~+/=-]+", RegexOption.IGNORE_CASE)
 
+// A token field in a JSON message, such as Music Assistant's auth command.
+private val JSON_TOKEN = Regex("(\"token\"\\s*:\\s*\")[^\"]*\"", RegexOption.IGNORE_CASE)
+
 // Shorter values would redact ordinary words; real passwords and tokens are longer.
 private const val MIN_SECRET_LENGTH = 4
+
+/** The secret group of the active music server (password, header values). */
+internal const val SOURCE_SECRETS = "source"
+
+private val secretGroups = mutableMapOf<String, List<String>>()
 
 @Volatile
 private var knownSecrets: List<String> = emptyList()
 
 /**
- * Secrets to strip from every log line wherever they appear: the active server's password and custom header values.
- * Replaces the previous set; longest first, so a secret containing another is removed whole.
+ * Secrets to strip from every log line wherever they appear, such as the active server's password and custom header
+ * values. Replaces the previous set of the same [group] only; longest first, so a secret containing another is removed whole.
  */
-internal fun setRedactedSecrets(secrets: Collection<String>) {
-    knownSecrets = secrets.filter { it.length >= MIN_SECRET_LENGTH }.distinct().sortedByDescending { it.length }
+internal fun setRedactedSecrets(
+    secrets: Collection<String>,
+    group: String = SOURCE_SECRETS,
+) {
+    synchronized(secretGroups) {
+        secretGroups[group] = secrets.filter { it.length >= MIN_SECRET_LENGTH }
+        knownSecrets =
+            secretGroups.values
+                .flatten()
+                .distinct()
+                .sortedByDescending { it.length }
+    }
+}
+
+internal fun clearRedactedSecrets() {
+    synchronized(secretGroups) {
+        secretGroups.clear()
+        knownSecrets = emptyList()
+    }
 }
 
 internal fun redactLogs(input: String): String {
@@ -200,5 +225,6 @@ internal fun redactLogs(input: String): String {
             .replace(URL_USERINFO, "$1REDACTED@")
             .replace(URL_PARAM, "$1REDACTED")
             .replace(AUTH_SCHEME, "$1 REDACTED")
+            .replace(JSON_TOKEN, "$1REDACTED\"")
     return knownSecrets.fold(patterns) { text, secret -> text.replace(secret, "REDACTED") }
 }

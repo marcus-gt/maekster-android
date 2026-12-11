@@ -1033,7 +1033,7 @@ off by default behind a settings switch. Branch `feature/casting` (created 11 De
 | Slice | GitHub issue | Gate | Status |
 |---|---|---|---|
 | CAST-00 | [Reference files, licences and redaction](https://github.com/marcus-gt/maekster-android/issues/91) | Plan approved (done, 11 Dec 2026) | Complete |
-| CAST-01 | [Music Assistant protocol client and fake](https://github.com/marcus-gt/maekster-android/issues/92) | CAST-00 | Not started |
+| CAST-01 | [Music Assistant protocol client and fake](https://github.com/marcus-gt/maekster-android/issues/92) | CAST-00 | Complete |
 | CAST-02 | [Settings toggle, server URL and token](https://github.com/marcus-gt/maekster-android/issues/93) | CAST-01 | Not started |
 | CAST-03 | [One Music Assistant connection and speaker state](https://github.com/marcus-gt/maekster-android/issues/94) | CAST-02 | Not started |
 | CAST-04 | [Map MA's queue to library items and keep the position](https://github.com/marcus-gt/maekster-android/issues/95) | CAST-03 | Not started |
