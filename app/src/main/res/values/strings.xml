@@ -921,8 +921,9 @@
     <string name="music_assistant_testing">Testing connection…</string>
     <string name="music_assistant_disconnect">Disconnect</string>
     <string name="music_assistant_needs_token">Casting needs a new token</string>
+    <string name="music_assistant_offline">Turn off offline mode to test the Music Assistant connection.</string>
     <string name="music_assistant_invalid_url">Enter a valid Music Assistant server URL.</string>
-    <string name="music_assistant_unreachable">Could not reach Music Assistant. Check the address and your network.</string>
+    <string name="music_assistant_unreachable">Can’t reach Music Assistant. Is Tailscale on?</string>
     <string name="music_assistant_save_failed">Could not save the Music Assistant settings.</string>
     <string name="music_assistant_no_source">Select a music server before testing the connection.</string>
     <string name="music_assistant_other_source">Casting is configured for another music server.</string>

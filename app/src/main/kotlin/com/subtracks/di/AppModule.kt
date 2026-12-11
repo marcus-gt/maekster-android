@@ -40,6 +40,8 @@ import com.subtracks.data.mix.SimilarSongs
 import com.subtracks.data.mix.SmartShuffle
 import com.subtracks.data.model.DownloadList
 import com.subtracks.data.model.Song
+import com.subtracks.data.musicassistant.CastSession
+import com.subtracks.data.musicassistant.MusicAssistantConnectionAccess
 import com.subtracks.data.musicassistant.MusicAssistantSettingsRepository
 import com.subtracks.data.musicassistant.OkHttpMusicAssistantApi
 import com.subtracks.data.musicbrainz.FreshReleases
@@ -683,9 +685,23 @@ fun appModule(
             },
         )
     }
+    single { MusicAssistantConnectionAccess() }
     single {
         val sources = get<SourceRepository>()
-        MusicAssistantSettingsRepository(get(), get(), sources::activeSourceIdOnce) { OkHttpMusicAssistantApi() }
+        MusicAssistantSettingsRepository(get(), get(), sources::activeSourceIdOnce, get()) { OkHttpMusicAssistantApi() }
+    }
+    single {
+        val prefs = get<UserPreferences>()
+        CastSession(
+            api = OkHttpMusicAssistantApi(),
+            settings = prefs.musicAssistant(),
+            activeSourceId = get<SourceRepository>().activeSourceId(),
+            offline = prefs.offlineMode(),
+            networkAvailable = networkAvailable(context.applicationContext),
+            decryptToken = get<CredentialStore>()::decrypt,
+            scope = get(named("playback")),
+            access = get(),
+        )
     }
     viewModel { MusicAssistantSettingsViewModel(get()) }
     viewModel { ListenBrainzSettingsViewModel(get()) }

@@ -21,13 +21,14 @@ sealed interface MusicAssistantTestResult {
         val connection: MaConnectionState.Connected,
     ) : MusicAssistantTestResult
 
-    enum class Failure : MusicAssistantTestResult { NeedsToken, InvalidAddress, Unreachable, SaveFailed, Unavailable }
+    enum class Failure : MusicAssistantTestResult { NeedsToken, InvalidAddress, Unreachable, SaveFailed, Unavailable, Offline }
 }
 
 class MusicAssistantSettingsRepository(
     private val prefs: UserPreferences,
     private val credentials: CredentialStore,
     private val activeSourceId: suspend () -> Long?,
+    private val access: MusicAssistantConnectionAccess = MusicAssistantConnectionAccess(),
     private val createApi: () -> MusicAssistantApi,
 ) {
     private val operation = Mutex()
@@ -67,29 +68,32 @@ class MusicAssistantSettingsRepository(
             val token = enteredToken.trim().ifEmpty { savedCiphertext?.let(credentials::decrypt).orEmpty() }
             if (token.isBlank()) return@withLock MusicAssistantTestResult.Failure.NeedsToken
 
-            val api = createApi()
-            try {
-                val connection = api.connect(url, token)
-                if (activeSourceId() != sourceId) return@withLock MusicAssistantTestResult.Failure.Unavailable
-                val ciphertext = savedCiphertext ?: credentials.encrypt(token)
-                if (prefs.setMusicAssistantAccount(url, sourceId, connection.user?.username, ciphertext)) {
-                    MusicAssistantTestResult.Success(connection)
-                } else {
-                    MusicAssistantTestResult.Failure.Unavailable
+            access.probe {
+                if (prefs.offlineMode().first()) return@probe MusicAssistantTestResult.Failure.Offline
+                val api = createApi()
+                try {
+                    val connection = api.connect(url, token)
+                    if (activeSourceId() != sourceId) return@probe MusicAssistantTestResult.Failure.Unavailable
+                    val ciphertext = savedCiphertext ?: credentials.encrypt(token)
+                    if (prefs.setMusicAssistantAccount(url, sourceId, connection.user?.username, ciphertext)) {
+                        MusicAssistantTestResult.Success(connection)
+                    } else {
+                        MusicAssistantTestResult.Failure.Unavailable
+                    }
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (_: MusicAssistantException.AuthFailed) {
+                    savedCiphertext?.let { prefs.rejectMusicAssistantToken(it) }
+                    MusicAssistantTestResult.Failure.NeedsToken
+                } catch (_: MusicAssistantException.InvalidAddress) {
+                    MusicAssistantTestResult.Failure.InvalidAddress
+                } catch (_: MusicAssistantException) {
+                    MusicAssistantTestResult.Failure.Unreachable
+                } catch (_: Exception) {
+                    MusicAssistantTestResult.Failure.SaveFailed
+                } finally {
+                    api.disconnect()
                 }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (_: MusicAssistantException.AuthFailed) {
-                savedCiphertext?.let { prefs.rejectMusicAssistantToken(it) }
-                MusicAssistantTestResult.Failure.NeedsToken
-            } catch (_: MusicAssistantException.InvalidAddress) {
-                MusicAssistantTestResult.Failure.InvalidAddress
-            } catch (_: MusicAssistantException) {
-                MusicAssistantTestResult.Failure.Unreachable
-            } catch (_: Exception) {
-                MusicAssistantTestResult.Failure.SaveFailed
-            } finally {
-                api.disconnect()
             }
         }
 }

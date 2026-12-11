@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.subtracks.data.musicassistant.CastSession
 import com.subtracks.data.prefs.ThemeMode
 import com.subtracks.data.prefs.UserPreferences
 import com.subtracks.data.sync.AutoSync
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity() {
     private val launchViewModel: NowPlayingLaunchViewModel by viewModels()
     private val nowPlayingLauncher: NowPlayingLauncher by lazy { GlobalContext.get().get() }
     private val autoSync: AutoSync by lazy { GlobalContext.get().get() }
+    private val castSession: CastSession by lazy { GlobalContext.get().get() }
     private val userPreferences: UserPreferences by lazy { GlobalContext.get().get() }
     private val shortcutRunner: LauncherShortcutRunner by lazy { GlobalContext.get().get() }
 
@@ -57,11 +59,13 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         autoSync.setForeground(true)
+        castSession.setForeground(true)
     }
 
     override fun onStop() {
         super.onStop()
         autoSync.setForeground(false)
+        castSession.setForeground(false)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

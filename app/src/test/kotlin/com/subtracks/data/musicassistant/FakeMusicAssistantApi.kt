@@ -92,6 +92,16 @@ class FakeMusicAssistantApi(
         eventFlow.tryEmit(MaEvent.PlayerUpdated(updated))
     }
 
+    fun addPlayer(player: MaPlayer) {
+        players[player.playerId] = player
+        eventFlow.tryEmit(MaEvent.PlayerAdded(player))
+    }
+
+    fun removePlayer(playerId: String) {
+        players.remove(playerId)
+        eventFlow.tryEmit(MaEvent.PlayerRemoved(playerId))
+    }
+
     override suspend fun players(): List<MaPlayer> {
         command("players/all")
         return players.values.toList()

@@ -231,4 +231,5 @@ private fun failureText(failure: MusicAssistantTestResult.Failure): Int =
         MusicAssistantTestResult.Failure.Unreachable -> R.string.music_assistant_unreachable
         MusicAssistantTestResult.Failure.SaveFailed -> R.string.music_assistant_save_failed
         MusicAssistantTestResult.Failure.Unavailable -> R.string.music_assistant_other_source
+        MusicAssistantTestResult.Failure.Offline -> R.string.music_assistant_offline
     }

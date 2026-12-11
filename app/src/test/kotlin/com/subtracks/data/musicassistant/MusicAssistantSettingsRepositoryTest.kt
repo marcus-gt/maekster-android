@@ -35,6 +35,15 @@ class MusicAssistantSettingsRepositoryTest {
         }
 
     @Test
+    fun offlineModeBlocksEvenAnExplicitConnectionTest() =
+        runTest {
+            repository.setEnabled(true)
+            prefs.setOfflineMode(true)
+            assertEquals(MusicAssistantTestResult.Failure.Offline, repository.testConnection(SOURCE, URL, TOKEN))
+            assertEquals(0, connections)
+        }
+
+    @Test
     fun aSuccessfulTestSealsTheTokenAndBindsTheActiveSource() =
         runTest {
             repository.setEnabled(true)
