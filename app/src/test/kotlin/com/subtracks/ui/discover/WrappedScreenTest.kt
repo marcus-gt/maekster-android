@@ -6,11 +6,14 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -29,6 +32,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -77,7 +81,7 @@ class WrappedScreenTest {
     private val today = LocalDate.of(2026, 5, 12)
     private val month = WrappedPeriod.Month(YearMonth.from(today))
 
-    @Test fun discoverOpensWrappedPeriodsAndStoriesDirectlyOffline() {
+    @Test fun discoverOpensWrappedPeriodsAndStoriesDirectly() {
         val selected = mutableListOf<WrappedPeriod>()
         val stories = mutableListOf<Int>()
         var gridOpens = 0
@@ -85,7 +89,7 @@ class WrappedScreenTest {
             MaeksterTheme {
                 Surface {
                     DiscoverScreen(
-                        state = DiscoverState(offline = true),
+                        state = DiscoverState(),
                         busy = false,
                         onShuffle = {},
                         onStation = {},
@@ -118,6 +122,32 @@ class WrappedScreenTest {
             assertEquals(listOf(WrappedPeriod.AllTime, WrappedPeriod.Year(2026), WrappedPeriod.Year(2024)), selected)
             assertEquals(listOf(2024), stories)
         }
+    }
+
+    @Test fun discoverHidesTheWrappedShelfWhileOffline() {
+        var offline by mutableStateOf(false)
+        rule.setContent {
+            MaeksterTheme {
+                Surface {
+                    DiscoverScreen(
+                        state = DiscoverState(offline = offline),
+                        busy = false,
+                        onShuffle = {},
+                        onStation = {},
+                        onOpenSettings = {},
+                        queueBuilderContent = { Spacer(Modifier.height(2_000.dp)) },
+                        wrappedContent = { WrappedShelf(2024, today, {}, {}, {}) },
+                    )
+                }
+            }
+        }
+
+        rule.onNodeWithTag("openWrappedYears").assertIsDisplayed()
+        rule.runOnIdle { offline = true }
+        rule.onNodeWithTag("openWrappedYears").assertDoesNotExist()
+        rule.onNodeWithText("All Time").assertDoesNotExist()
+        rule.runOnIdle { offline = false }
+        rule.onNodeWithTag("openWrappedYears").assertIsDisplayed()
     }
 
     @Test fun yearIndexOpensHistoricalRecapsAndCurrentListeningStats() {

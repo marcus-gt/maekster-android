@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
@@ -31,8 +32,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -121,14 +125,26 @@ fun DiscoverScreen(
     songPathContent: (@Composable () -> Unit)? = null,
     wrappedContent: (@Composable () -> Unit)? = null,
 ) {
+    val listState = rememberLazyListState()
+    // Wrapped is hidden offline. When it returns above a list scrolled to the top, keep the top in view instead
+    // of the item LazyColumn would otherwise keep anchored.
+    val showWrapped = wrappedContent != null && !state.offline
+    var wrappedShown by remember { mutableStateOf(showWrapped) }
+    SideEffect {
+        if (showWrapped && !wrappedShown && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
+            listState.requestScrollToItem(0)
+        }
+        wrappedShown = showWrapped
+    }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text(stringResource(R.string.discover_title)) }, actions = { SettingsAction(false, onOpenSettings) })
         LazyColumn(
             modifier = Modifier.testTag("discoverList"),
+            state = listState,
             contentPadding = PaddingValues(vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            if (wrappedContent != null) {
+            if (showWrapped) {
                 item(key = "wrapped") { wrappedContent() }
             }
             for (section in layout.visible) {
