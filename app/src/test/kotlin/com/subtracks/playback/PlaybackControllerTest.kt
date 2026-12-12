@@ -261,13 +261,175 @@ class PlaybackControllerTest {
         assertTrue("player_queues/play_media speaker opensubsonic://album/al1 replace true" in fake.commands)
     }
 
-    private fun castFixture(player: MaPlayer = MaPlayer("speaker")): Pair<PlaybackController, FakeMusicAssistantApi> {
+    @Test
+    fun selectingAnotherSpeakerTransfersTheQueueAndPosition() {
+        val (casting, fake) = castFixture(MaPlayer("speaker"), MaPlayer("destination"))
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+        await {
+            casting.castSession
+                ?.queue
+                ?.value
+                ?.queueId == "speaker"
+        }
+        casting.playSongs(1, listOf("s1", "s2", "s3"), startIndex = 1, shuffled = false)
+        await {
+            casting.state.value.item
+                ?.id == "s2"
+        }
+        casting.seekTo(12_000)
+        await {
+            casting.castSession
+                ?.queue
+                ?.value
+                ?.elapsedTime == 12.0
+        }
+
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("destination"))
+
+        await {
+            casting.state.value.item
+                ?.id == "s2" && casting.castSession
+                ?.queue
+                ?.value
+                ?.queueId == "destination"
+        }
+        assertTrue("player_queues/transfer speaker destination true" in fake.commands)
+        assertEquals(
+            12.0,
+            casting.castSession
+                ?.queue
+                ?.value
+                ?.elapsedTime,
+        )
+        assertTrue(casting.state.value.isPlaying)
+        assertEquals(0, runBlocking { fake.queue("speaker").items })
+    }
+
+    @Test
+    fun movingAGroupedQueueCanSeparateItsFormerMembers() {
+        val (casting, fake) =
+            castFixture(
+                MaPlayer("leader", groupMembers = listOf("leader", "speaker")),
+                MaPlayer("speaker", syncedTo = "leader"),
+                MaPlayer("destination"),
+            )
+        fake.settleGroupsImmediately = true
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+        await {
+            casting.castSession
+                ?.queue
+                ?.value
+                ?.queueId == "leader"
+        }
+        casting.playSong(1, "s1")
+        await {
+            casting.state.value.item
+                ?.id == "s1"
+        }
+
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("destination"))
+
+        await {
+            casting.castSession
+                ?.queue
+                ?.value
+                ?.queueId == "destination" &&
+                casting.castSession.playerSnapshot.value["speaker"]
+                    ?.syncedTo == null
+        }
+        assertTrue("player_queues/transfer leader destination true" in fake.commands)
+        assertEquals(
+            "s1",
+            casting.state.value.item
+                ?.id,
+        )
+        assertTrue(runBlocking { fake.player("leader").groupMembers.isEmpty() })
+    }
+
+    @Test
+    fun movingToAFollowingSpeakerWaitsUntilItsOwnQueueCanPlay() {
+        val (casting, fake) =
+            castFixture(
+                MaPlayer("speaker", groupMembers = listOf("speaker", "destination")),
+                MaPlayer("destination", syncedTo = "speaker"),
+            )
+        val session = checkNotNull(casting.castSession)
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+        await { session.queue.value?.queueId == "speaker" }
+        casting.playSong(1, "s1")
+        await {
+            casting.state.value.item
+                ?.id == "s1"
+        }
+
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("destination"))
+        await {
+            session.playerSnapshot.value["speaker"]
+                ?.groupMembers
+                ?.isEmpty() == true
+        }
+        runBlocking {
+            withContext(dispatcher) {
+                assertFalse(fake.commands.any { it.startsWith("player_queues/transfer ") })
+                fake.settleGroupChanges()
+            }
+        }
+
+        await {
+            session.queue.value?.queueId == "destination" && casting.state.value.item
+                ?.id == "s1"
+        }
+        assertEquals(PlaybackTarget.Speaker("destination"), casting.target.value)
+    }
+
+    @Test
+    fun movingGroupedSpeakersWaitsForTheOldGroupToReleaseThem() {
+        val (casting, fake) =
+            castFixture(
+                MaPlayer("speaker", groupMembers = listOf("speaker", "member")),
+                MaPlayer("member", syncedTo = "speaker"),
+                MaPlayer("destination", canGroupWith = listOf("member")),
+            )
+        val session = checkNotNull(casting.castSession)
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+        await { session.queue.value?.queueId == "speaker" }
+        casting.playSong(1, "s1")
+        await {
+            casting.state.value.item
+                ?.id == "s1"
+        }
+
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("destination"), moveGroupMembers = true)
+        await {
+            session.queue.value?.queueId == "destination" &&
+                session.playerSnapshot.value["speaker"]
+                    ?.groupMembers
+                    ?.isEmpty() == true
+        }
+        runBlocking {
+            withContext(dispatcher) {
+                assertEquals("speaker", session.playerSnapshot.value["member"]?.syncedTo)
+                assertFalse(fake.commands.any { it.startsWith("players/cmd/set_members destination ") })
+                fake.settleGroupChanges()
+            }
+        }
+        await { session.playerSnapshot.value["destination"]?.groupMembers == listOf("destination", "member") }
+        runBlocking { withContext(dispatcher) { fake.settleGroupChanges() } }
+        await { session.playerSnapshot.value["member"]?.syncedTo == "destination" }
+        assertEquals(
+            "s1",
+            casting.state.value.item
+                ?.id,
+        )
+    }
+
+    private fun castFixture(vararg players: MaPlayer): Pair<PlaybackController, FakeMusicAssistantApi> {
         seedAlbum(5, sourceId = 1)
         runBlocking {
             prefs.setMusicAssistantEnabled(true)
             prefs.setMusicAssistantAccount("wss://example.test/ws", 1, null, "fake-token")
         }
-        val fake = FakeMusicAssistantApi(listOf(player), "fake-token")
+        val fake = FakeMusicAssistantApi(players.toList().ifEmpty { listOf(MaPlayer("speaker")) }, "fake-token")
         val casting = castController(fake)
         await {
             casting.castEnabled.value && casting.castSession

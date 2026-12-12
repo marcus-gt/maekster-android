@@ -30,6 +30,39 @@ class SpeakerPickerTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun offersBothWaysToMovePlaybackFromAGroup() {
+        val moves = mutableListOf<Pair<PlaybackTarget.Speaker, Boolean>>()
+        compose.setContent {
+            MaeksterTheme {
+                SpeakerPicker(
+                    phoneOutput = null,
+                    openSystemOutput = null,
+                    players =
+                        listOf(
+                            MaPlayer("desk", "Desk", groupMembers = listOf("desk", "shelf")),
+                            MaPlayer("shelf", "Shelf", syncedTo = "desk"),
+                            MaPlayer("studio", "Studio", canGroupWith = listOf("shelf")),
+                        ),
+                    target = PlaybackTarget.Speaker("desk"),
+                    onSelect = { error("Grouped transfer needs a choice") },
+                    onDismiss = {},
+                    hasCastQueue = true,
+                    onGroupTransfer = { speaker, moveMembers -> moves += speaker to moveMembers },
+                )
+            }
+        }
+
+        compose.onNodeWithText("Studio").performClick()
+        compose.onNodeWithText("Move playback to Studio").assertIsDisplayed()
+        compose.onNodeWithText("Move with grouped speakers").performClick()
+        compose.onNodeWithText("Move and separate speakers").performClick()
+        compose.runOnIdle {
+            val studio = PlaybackTarget.Speaker("studio")
+            assertEquals(listOf(studio to true, studio to false), moves)
+        }
+    }
+
+    @Test
     fun showsPhoneOutputAndSpeakerStatusAndSelectsOnlyAvailableSpeakers() {
         var selected: PlaybackTarget = PlaybackTarget.Phone
         var opens = 0

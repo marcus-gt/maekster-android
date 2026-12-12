@@ -12,6 +12,11 @@ internal fun MaPlayer.controllableVolume(group: Boolean): Int? {
     return groupVolume.takeIf { syncedTo == null && groupMembers.size > 1 }
 }
 
+internal fun MaPlayer.canTakeGroupMembers(
+    members: List<String>,
+    preferredLeader: String?,
+): Boolean = members.all { it in canGroupWith && it != preferredLeader }
+
 internal class CastSpeakerControls(
     private val api: MusicAssistantApi,
     private val players: StateFlow<Map<String, MaPlayer>>,

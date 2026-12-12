@@ -934,6 +934,10 @@
     <string name="music_assistant_saved_user">Connected as %1$s</string>
     <string name="music_assistant_unknown">Unknown</string>
     <string name="music_assistant_schema_note">Server schema %1$s differs from the expected schema %2$d.</string>
+    <string name="cast_move_to_speaker">Move playback to %1$s</string>
+    <string name="cast_move_with_group_members">Move with grouped speakers</string>
+    <string name="cast_move_and_separate_group">Move and separate speakers</string>
+    <string name="cast_move_failed">Unable to finish moving speaker playback</string>
     <string name="cast_play_on">Play on</string>
     <string name="cast_this_phone">This phone</string>
     <string name="cast_phone_speaker">Phone speaker</string>

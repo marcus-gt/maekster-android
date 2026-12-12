@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.withIndex
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class CastConnectionState { Off, Connecting, Connected, Unreachable, NeedsToken }
 
@@ -161,6 +162,8 @@ class CastSession(
                 emit(snapshot.values.toList())
             }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
+    internal val preferredGroupLeader = settings.map { it.preferredGroupLeader }.distinctUntilChanged()
+
     internal val speakerControls = CastSpeakerControls(api, playerSnapshot, connection, scope, nowMs)
 
     init {
@@ -235,6 +238,55 @@ class CastSession(
         }
         val queueId = player.queueId
         api.command(queueId, activeQueue.value?.takeIf { it.queueId == queueId })
+    }
+
+    internal suspend fun moveQueue(
+        fromPlayerId: String,
+        toPlayerId: String,
+        moveMembers: Boolean,
+        preferredLeader: String?,
+        onMoved: suspend () -> Unit,
+    ) = commandQueue(fromPlayerId) { sourceId, snapshot ->
+        val source = currentPlayers.value[sourceId] ?: throw MusicAssistantException.Disconnected()
+        val destination = currentPlayers.value[toPlayerId]?.takeIf { it.available } ?: throw MusicAssistantException.Disconnected()
+        if (sourceId == toPlayerId || source.onOtherSource || (snapshot ?: queue(sourceId)).items == 0) {
+            onMoved()
+            return@commandQueue
+        }
+
+        val members = source.groupMembers - sourceId - toPlayerId
+        if (moveMembers && !destination.canTakeGroupMembers(members, preferredLeader)) {
+            throw MusicAssistantException.Protocol("Cannot move the source members to this speaker")
+        }
+
+        destination.syncedTo?.let { leader ->
+            setMembers(leader, remove = listOf(toPlayerId))
+            awaitGroupConfirmation(listOf(toPlayerId), leader = null)
+        }
+        transfer(sourceId, toPlayerId, autoPlay = true)
+        onMoved()
+
+        if (members.isNotEmpty()) {
+            setMembers(sourceId, remove = members)
+            awaitGroupConfirmation(members, leader = null)
+            if (moveMembers) {
+                setMembers(toPlayerId, add = members)
+                awaitGroupConfirmation(members, leader = toPlayerId)
+            }
+        }
+    }
+
+    private suspend fun awaitGroupConfirmation(
+        members: List<String>,
+        leader: String?,
+    ) {
+        val confirmed =
+            withTimeoutOrNull(GROUP_CONFIRMATION_TIMEOUT_MS) {
+                currentPlayers.first { players ->
+                    members.all { id -> players[id]?.let { it.syncedTo == leader } == true }
+                }
+            }
+        if (confirmed == null) throw MusicAssistantException.Timeout("speaker group confirmation")
     }
 
     internal data class PhoneQueue(
@@ -426,6 +478,7 @@ class CastSession(
     ): Map<String, MaPlayer> = if (player == null) this - id else this + (id to player)
 
     private companion object {
+        const val GROUP_CONFIRMATION_TIMEOUT_MS = 10_000L
         const val INITIAL_BACKOFF_MS = 1_000L
         const val MAX_BACKOFF_MS = 30_000L
         const val PLAYER_UPDATE_DELAY_MS = 100L

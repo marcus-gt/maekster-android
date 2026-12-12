@@ -231,19 +231,42 @@ class PlaybackController(
             }.stateIn(scope, SharingStarted.Eagerly, false)
         } ?: MutableStateFlow(false)
 
-    fun selectPlaybackTarget(target: PlaybackTarget) {
+    fun selectPlaybackTarget(
+        target: PlaybackTarget,
+        moveGroupMembers: Boolean = false,
+    ) {
         if (target is PlaybackTarget.Speaker && !castEnabled.value) return
         restoreSpeakerJob?.cancel()
         scope.launch {
             startLock.withLock {
                 if (target == PlaybackTarget.Phone && casting) {
                     leaveSpeaker(resumeOnPhone = true)
+                } else if (target is PlaybackTarget.Speaker && casting) {
+                    moveCastPlayback(target, moveGroupMembers)
                 } else {
                     if (target is PlaybackTarget.Speaker && (!castEnabled.value || !transferPlayingPhone(target))) return@withLock
                     applyTarget(target)
                     castPreferences?.setMusicAssistantSpeaker((target as? PlaybackTarget.Speaker)?.playerId)
                 }
             }
+        }
+    }
+
+    private suspend fun moveCastPlayback(
+        destination: PlaybackTarget.Speaker,
+        moveGroupMembers: Boolean,
+    ) {
+        val source = target.value as? PlaybackTarget.Speaker ?: return
+        if (source == destination || !castEnabled.value) return
+        val session = castSession ?: return
+        val preferredLeader = session.preferredGroupLeader.first()
+        try {
+            session.moveQueue(source.playerId, destination.playerId, moveGroupMembers, preferredLeader) {
+                applyTarget(destination)
+                castPreferences?.setMusicAssistantSpeaker(destination.playerId)
+            }
+        } catch (_: MusicAssistantException) {
+            showMessage(UiMessage(R.string.cast_move_failed))
         }
     }
 

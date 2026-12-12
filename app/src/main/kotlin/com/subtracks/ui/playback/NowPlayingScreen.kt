@@ -371,6 +371,18 @@ fun NowPlayingRoute(
             players = players,
             target = target,
             controls = controls,
+            hasCastQueue =
+                (
+                    castSession.queue
+                        .collectAsStateWithLifecycle()
+                        .value
+                        ?.items ?: 0
+                ) > 0,
+            preferredGroupLeader = castSession.preferredGroupLeader.collectAsStateWithLifecycle(initialValue = null).value,
+            onGroupTransfer = { speaker, moveMembers ->
+                controller.selectPlaybackTarget(speaker, moveGroupMembers = moveMembers)
+                showSpeakerPicker = false
+            },
             colors = artwork?.scheme ?: MaterialTheme.colorScheme,
             onSelect = {
                 controller.selectPlaybackTarget(it)
