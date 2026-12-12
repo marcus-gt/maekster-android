@@ -110,6 +110,8 @@ class CastSession(
                 emit(snapshot.values.toList())
             }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
+    internal val speakerControls = CastSpeakerControls(api, playerSnapshot, connection, scope, nowMs)
+
     init {
         scope.launch {
             val needed =

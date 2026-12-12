@@ -1,6 +1,7 @@
 package com.subtracks.ui.playback
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.subtracks.R
+import com.subtracks.data.musicassistant.CastSpeakerControls
 import com.subtracks.data.musicassistant.MaPlaybackState
 import com.subtracks.data.musicassistant.MaPlayer
 import com.subtracks.playback.PlaybackTarget
@@ -34,6 +36,7 @@ internal fun SpeakerPicker(
     onDismiss: () -> Unit,
     colors: ColorScheme = MaterialTheme.colorScheme,
     onStopCasting: (() -> Unit)? = null,
+    controls: CastSpeakerControls? = null,
 ) {
     MaterialTheme(colorScheme = colors) {
         ModalBottomSheet(
@@ -66,15 +69,31 @@ internal fun SpeakerPicker(
                         }
                     }
                 }
+                val activeGroup = speakerGroup(players, target)
+                if (controls != null && activeGroup != null) {
+                    item(key = "group-volume:${activeGroup.playerId}") {
+                        SpeakerVolume(
+                            activeGroup,
+                            controls,
+                            group = true,
+                            modifier = Modifier.padding(horizontal = 24.dp),
+                        )
+                    }
+                }
                 items(players, key = MaPlayer::playerId) { player ->
                     val speaker = PlaybackTarget.Speaker(player.playerId)
-                    ListItem(
-                        headlineContent = { Text(player.displayName) },
-                        supportingContent = { Text(speakerStatus(player)) },
-                        leadingContent = { RadioButton(selected = target == speaker, onClick = null) },
-                        modifier = Modifier.clickable(enabled = player.available) { onSelect(speaker) },
-                        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-                    )
+                    Column {
+                        ListItem(
+                            headlineContent = { Text(player.displayName) },
+                            supportingContent = { Text(speakerStatus(player)) },
+                            leadingContent = { RadioButton(selected = target == speaker, onClick = null) },
+                            modifier = Modifier.clickable(enabled = player.available) { onSelect(speaker) },
+                            colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                        )
+                        if (controls != null) {
+                            SpeakerVolume(player, controls, modifier = Modifier.padding(horizontal = 24.dp))
+                        }
+                    }
                 }
             }
         }

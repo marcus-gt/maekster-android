@@ -325,6 +325,99 @@ class CastSessionTest {
             assertEquals(41_000L, f.session.positionMs())
         }
 
+    @Test
+    fun volumeDragSendsAtMostOncePerIntervalAndFlushesTheFinalValue() =
+        runTest {
+            val f = Fixture(this)
+            f.fake.updatePlayer("speaker") { it.copy(volumeLevel = 4, volumeControl = "native") }
+            f.session.setForeground(true)
+            tick(10)
+            val controls = f.session.speakerControls
+
+            controls.volume("speaker", group = false, level = 5, finished = false)
+            runCurrent()
+            tick(149)
+            controls.volume("speaker", group = false, level = 6, finished = false)
+            runCurrent()
+            tick(1)
+            controls.volume("speaker", group = false, level = 7, finished = false)
+            runCurrent()
+            controls.volume("speaker", group = false, level = 8, finished = true)
+            tick(100)
+
+            assertEquals(
+                listOf("players/cmd/volume_set speaker 5", "players/cmd/volume_set speaker 7", "players/cmd/volume_set speaker 8"),
+                f.fake.commands.filter { it.startsWith("players/cmd/") },
+            )
+            assertEquals(
+                8,
+                f.session.players.value
+                    .first { it.playerId == "speaker" }
+                    .volumeLevel,
+            )
+        }
+
+    @Test
+    fun groupVolumeUsesTheLeaderWhileIndividualVolumeAndMuteUseTheirOwnSpeaker() =
+        runTest {
+            val f = Fixture(this)
+            f.fake.updatePlayer("leader") {
+                it.copy(volumeLevel = 10, groupVolume = 10, volumeControl = "native", groupMembers = listOf("leader", "speaker"))
+            }
+            f.fake.updatePlayer("speaker") {
+                it.copy(volumeLevel = 5, volumeControl = "native", muteControl = "native", volumeMuted = false, syncedTo = "leader")
+            }
+            f.session.setForeground(true)
+            tick(10)
+            val controls = f.session.speakerControls
+
+            controls.volume("leader", group = true, level = 8, finished = true)
+            tick(100)
+            assertEquals(
+                8,
+                f.session.players.value
+                    .first { it.playerId == "leader" }
+                    .groupVolume,
+            )
+            assertEquals(
+                4,
+                f.session.players.value
+                    .first { it.playerId == "speaker" }
+                    .volumeLevel,
+            )
+
+            controls.volume("speaker", group = false, level = 3, finished = true)
+            controls.mute("speaker", true)
+            tick(100)
+            assertEquals(
+                listOf("players/cmd/group_volume leader 8", "players/cmd/volume_set speaker 3", "players/cmd/volume_mute speaker true"),
+                f.fake.commands.filter { it.startsWith("players/cmd/") },
+            )
+            assertEquals(
+                true,
+                f.session.players.value
+                    .first { it.playerId == "speaker" }
+                    .volumeMuted,
+            )
+        }
+
+    @Test
+    fun unsupportedControlsDoNotSendCommands() =
+        runTest {
+            val f = Fixture(this)
+            f.fake.updatePlayer("speaker") {
+                it.copy(volumeLevel = 10, groupVolume = 10, volumeControl = "none", muteControl = "none", volumeMuted = false)
+            }
+            f.session.setForeground(true)
+            tick(10)
+            val controls = f.session.speakerControls
+            controls.volume("speaker", group = false, level = 5, finished = true)
+            controls.volume("speaker", group = true, level = 5, finished = true)
+            controls.mute("speaker", true)
+            runCurrent()
+            assertEquals(emptyList<String>(), f.fake.commands.filter { it.startsWith("players/cmd/") })
+        }
+
     private fun TestScope.tick(millis: Long) {
         advanceTimeBy(millis)
         runCurrent()

@@ -95,6 +95,7 @@ import com.subtracks.data.repo.LibraryRepository
 import com.subtracks.data.source.StarType
 import com.subtracks.playback.PlaybackController
 import com.subtracks.playback.PlaybackState
+import com.subtracks.playback.PlaybackTarget
 import com.subtracks.playback.QueueItem
 import com.subtracks.playback.RepeatMode
 import com.subtracks.ui.components.ArtistChooserSheet
@@ -296,8 +297,26 @@ fun NowPlayingRoute(
         next?.thumbnailRef?.let { ArtworkSeedCache.prefetch(context, it) }
     }
     val artwork = rememberArtworkColors(thumbnail ?: art, fallbackName = state.item?.title)
+    val castSession = controller.castSession
+    val controls = controller.speakerControls
+    val target by controller.target.collectAsStateWithLifecycle()
+    val players =
+        castSession
+            ?.players
+            ?.collectAsStateWithLifecycle()
+            ?.value
+            .orEmpty()
+    val targetPlayer = players.firstOrNull { it.playerId == (target as? PlaybackTarget.Speaker)?.playerId }
+    val group = speakerGroup(players, target)
+    val volumePlayer = group ?: targetPlayer
     NowPlayingScreen(
         state = state,
+        speakerVolume =
+            if (controls != null && volumePlayer != null && castEnabled) {
+                { SpeakerVolume(volumePlayer, controls, group = group != null) }
+            } else {
+                null
+            },
         positionMs = positionMs,
         title = sourceType.value,
         coverArt = art,
@@ -345,15 +364,13 @@ fun NowPlayingRoute(
             },
     )
 
-    val castSession = controller.castSession
     if (showSpeakerPicker && castEnabled && castSession != null) {
-        val players by castSession.players.collectAsStateWithLifecycle()
-        val target by controller.target.collectAsStateWithLifecycle()
         SpeakerPicker(
             phoneOutput = outputName,
             openSystemOutput = openSystemOutput,
             players = players,
             target = target,
+            controls = controls,
             colors = artwork?.scheme ?: MaterialTheme.colorScheme,
             onSelect = {
                 controller.selectPlaybackTarget(it)
@@ -415,6 +432,7 @@ fun NowPlayingScreen(
     onOpenOutputSwitcher: (() -> Unit)? = null,
     audioOutputName: String? = null,
     audioOutputType: Int? = null,
+    speakerVolume: (@Composable () -> Unit)? = null,
 ) {
     val playButtonSize = 90.dp
     val playCircleDiameter = playButtonSize * 20f / 24f
@@ -803,6 +821,7 @@ fun NowPlayingScreen(
                             Text(formatTime(state.durationMs), style = MaterialTheme.typography.bodySmall)
                         }
                         PlaybackStatusLine(state, Modifier.fillMaxWidth().padding(top = 6.dp))
+                        speakerVolume?.invoke()
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,

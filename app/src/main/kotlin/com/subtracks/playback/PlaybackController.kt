@@ -197,6 +197,7 @@ class PlaybackController(
     private val _positionMs = MutableStateFlow(0L)
     private val selectedTarget = MutableStateFlow<PlaybackTarget>(PlaybackTarget.Phone)
     val target = selectedTarget.asStateFlow()
+    internal val speakerControls = castSession?.speakerControls
     private val casting get() = target.value is PlaybackTarget.Speaker
     private var restoreSpeakerJob: Job? = null
     private val displayedPosition = MutableStateFlow(0L)

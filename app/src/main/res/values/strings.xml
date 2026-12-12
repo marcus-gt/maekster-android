@@ -947,6 +947,9 @@
     <string name="cast_play_failed">Music Assistant couldn’t play on the speaker.</string>
     <string name="cast_play_on_phone">Play on this phone</string>
     <string name="cast_stop_casting">Stop casting</string>
+    <string name="cast_group_volume">Group volume</string>
+    <string name="cast_speaker_volume">%1$s volume</string>
+    <string name="cast_speaker_muted">Mute %1$s</string>
     <plurals name="cast_missing_on_phone">
         <item quantity="one">Skipped %d track missing from this phone’s library.</item>
         <item quantity="other">Skipped %d tracks missing from this phone’s library.</item>
