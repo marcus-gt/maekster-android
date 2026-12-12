@@ -308,7 +308,7 @@ fun QueueRoute(
     val castSession = controller.castSession
     val speaker = playback.speakerName
     if (speaker != null && castSession != null) {
-        CastQueueScreen(castSession, speaker, playback.position, onBack, modifier)
+        CastQueueScreen(castSession, speaker, playback.position, controller::playCastItem, onBack, modifier)
         return
     }
     val titleResources = LocalResources.current
@@ -366,6 +366,7 @@ private fun CastQueueScreen(
     session: CastSession,
     speaker: String,
     position: Long?,
+    onPlay: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier,
 ) {
@@ -402,6 +403,7 @@ private fun CastQueueScreen(
                         Text(item.title, color = color)
                     },
                     supportingContent = { Text(item.artists.joinToString(", ")) },
+                    modifier = Modifier.clickable { onPlay(item.queueItemId) },
                 )
             }
         }

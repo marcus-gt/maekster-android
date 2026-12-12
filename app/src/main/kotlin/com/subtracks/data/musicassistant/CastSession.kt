@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.withIndex
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class CastConnectionState { Off, Connecting, Connected, Unreachable, NeedsToken }
 
@@ -59,6 +61,7 @@ class CastSession(
         val revision: Long = 0,
     )
 
+    private val queueCommands = Mutex()
     private val foreground = MutableStateFlow(false)
     private val target = MutableStateFlow<String?>(null)
     private val mutableConnection = MutableStateFlow(CastConnectionState.Off)
@@ -161,6 +164,19 @@ class CastSession(
 
     fun setSpeakerTarget(playerId: String?) {
         target.value = playerId
+    }
+
+    internal suspend fun commandQueue(
+        playerId: String,
+        command: suspend MusicAssistantApi.(String, MaPlayerQueue?) -> Unit,
+    ) = queueCommands.withLock {
+        if (target.value != playerId) return@withLock
+        val player = currentPlayers.value[playerId]
+        if (connection.value != CastConnectionState.Connected || player?.available != true) {
+            throw MusicAssistantException.Disconnected()
+        }
+        val queueId = player.queueId
+        api.command(queueId, activeQueue.value?.takeIf { it.queueId == queueId })
     }
 
     private suspend fun maintainConnection(

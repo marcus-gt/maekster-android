@@ -4,6 +4,7 @@ import com.subtracks.data.musicassistant.CastQueueItem
 import com.subtracks.data.musicassistant.MaPlaybackState
 import com.subtracks.data.musicassistant.MaPlayer
 import com.subtracks.data.musicassistant.MaPlayerQueue
+import com.subtracks.data.musicassistant.MaRepeatMode
 
 sealed interface PlaybackTarget {
     data object Phone : PlaybackTarget
@@ -41,5 +42,14 @@ internal fun castPlaybackState(
         durationMs = current?.durationMs ?: 0,
         isPlaying = queue.state == MaPlaybackState.Playing,
         position = queue.currentIndex?.toLong(),
+        hasNext = queue.currentIndex?.let { it + 1 < queue.items || queue.repeatMode == MaRepeatMode.All } == true,
+        hasPrevious = queue.currentIndex != null,
+        shuffle = queue.shuffleEnabled,
+        repeat =
+            when (queue.repeatMode) {
+                MaRepeatMode.All -> RepeatMode.All
+                MaRepeatMode.One -> RepeatMode.One
+                MaRepeatMode.Off, MaRepeatMode.Unknown -> RepeatMode.Off
+            },
     )
 }

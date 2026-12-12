@@ -183,7 +183,7 @@ fun MiniPlayer(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onPlayPause, enabled = state.speakerName == null, modifier = Modifier.size(48.dp)) {
+                        IconButton(onClick = onPlayPause, enabled = item != null, modifier = Modifier.size(48.dp)) {
                             if (state.waiting != null || (state.isBuffering && state.isPlaying)) {
                                 CircularProgressIndicator(
                                     color = MaterialTheme.colorScheme.onSurface,

@@ -173,6 +173,7 @@ class PlaybackControllerTest {
             queues,
             connection,
             downloads,
+            showMessage = { messages += it.resolve(resources) },
             scope = scope,
             castSession = session,
             castPreferences = prefs,
@@ -204,6 +205,109 @@ class PlaybackControllerTest {
         val restored = castController(fake)
         await { runBlocking { prefs.musicAssistantSpeaker().first() } == null }
         assertEquals(PlaybackTarget.Phone, restored.target.value)
+    }
+
+    @Test
+    fun speakerTransportUsesTheLatestGroupLeaderAndRedrawsFromEvents() {
+        seedAlbum(20, sourceId = 1)
+        val fake =
+            FakeMusicAssistantApi(
+                listOf(MaPlayer("member"), MaPlayer("leader")),
+                validToken = "fake-token",
+            )
+        runBlocking {
+            fake.connect("wss://example.test/ws", "fake-token")
+            fake.playMedia("leader", listOf("opensubsonic://track/first", "opensubsonic://track/second"), MaQueueOption.Replace, null, null)
+            fake.disconnect()
+            fake.commands.clear()
+            prefs.setMusicAssistantEnabled(true)
+            prefs.setMusicAssistantAccount("wss://example.test/ws", 1, null, "fake-token")
+        }
+        val casting = castController(fake)
+        await {
+            casting.castEnabled.value && casting.castSession
+                ?.players
+                ?.value
+                ?.size == 2
+        }
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("member"))
+        await {
+            casting.castSession
+                ?.queue
+                ?.value
+                ?.queueId == "member"
+        }
+        runBlocking { withContext(dispatcher) { fake.updatePlayer("member") { it.copy(syncedTo = "leader") } } }
+        await {
+            casting.state.value.item
+                ?.id == "first"
+        }
+
+        casting.togglePlayPause()
+        runBlocking { withContext(dispatcher) {} }
+        assertTrue("Expected the leader queue to receive play_pause", "player_queues/play_pause leader" in fake.commands)
+        await { !casting.state.value.isPlaying }
+        casting.next()
+        await {
+            casting.state.value.item
+                ?.id == "second"
+        }
+        val secondId =
+            casting.castSession!!
+                .queue.value!!
+                .currentItem!!
+                .queueItemId
+        casting.previous()
+        await {
+            casting.state.value.item
+                ?.id == "first"
+        }
+        casting.playCastItem(secondId)
+        await {
+            casting.state.value.item
+                ?.id == "second" && casting.state.value.isPlaying
+        }
+
+        casting.seekTo(17_999)
+        await { casting.positionMs.value in 17_000..17_999 }
+        casting.toggleShuffle()
+        await { casting.state.value.shuffle }
+
+        for (mode in listOf(RepeatMode.All, RepeatMode.One, RepeatMode.Off)) {
+            casting.cycleRepeat()
+            await { casting.state.value.repeat == mode }
+        }
+
+        assertEquals(
+            listOf(
+                "player_queues/play_pause leader",
+                "player_queues/next leader",
+                "player_queues/previous leader",
+                "player_queues/play_index leader $secondId",
+                "player_queues/seek leader 17",
+                "player_queues/shuffle leader true",
+                "player_queues/repeat leader all",
+                "player_queues/repeat leader one",
+                "player_queues/repeat leader off",
+            ),
+            fake.commands.filter { it.startsWith("player_queues/") && !it.startsWith("player_queues/get ") },
+        )
+        assertEquals(0, handle.itemCount)
+
+        runBlocking {
+            withContext(dispatcher) {
+                fake.failNext +=
+                    com.subtracks.data.musicassistant.MusicAssistantException.Command(
+                        "player_queues/shuffle",
+                        1,
+                        "Rejected",
+                    )
+            }
+        }
+        casting.toggleShuffle()
+        await { messages.isNotEmpty() }
+        assertEquals(listOf(resources.getString(R.string.cast_transport_failed)), messages)
+        assertTrue(casting.state.value.shuffle)
     }
 
     @Test

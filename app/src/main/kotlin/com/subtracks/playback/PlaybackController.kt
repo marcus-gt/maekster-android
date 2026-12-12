@@ -11,6 +11,10 @@ import com.subtracks.data.model.QueueEntry
 import com.subtracks.data.model.QueueKind
 import com.subtracks.data.musicassistant.CastConnectionState
 import com.subtracks.data.musicassistant.CastSession
+import com.subtracks.data.musicassistant.MaPlayerQueue
+import com.subtracks.data.musicassistant.MaRepeatMode
+import com.subtracks.data.musicassistant.MusicAssistantApi
+import com.subtracks.data.musicassistant.MusicAssistantException
 import com.subtracks.data.prefs.UserPreferences
 import com.subtracks.data.repo.DownloadRepository
 import com.subtracks.data.repo.QueueRepository
@@ -198,7 +202,7 @@ class PlaybackController(
 
     val state: StateFlow<PlaybackState> =
         castSession?.let { session ->
-            combine(_state, target, session.players, session.queue, session.currentItem) { local, selected, players, queue, item ->
+            combine(_state, target, session.playerSnapshot, session.queue, session.currentItem) { local, selected, players, queue, item ->
                 when (selected) {
                     PlaybackTarget.Phone -> {
                         local
@@ -207,7 +211,7 @@ class PlaybackController(
                     is PlaybackTarget.Speaker -> {
                         castPlaybackState(
                             selected,
-                            players.firstOrNull { it.playerId == selected.playerId },
+                            players[selected.playerId],
                             queue,
                             item,
                         )
@@ -306,6 +310,22 @@ class PlaybackController(
                 }
             }
         }
+    }
+
+    private fun dispatchCastCommand(command: suspend MusicAssistantApi.(String, MaPlayerQueue?) -> Unit): Boolean {
+        val speaker = target.value as? PlaybackTarget.Speaker ?: return false
+        scope.launch {
+            try {
+                castSession?.commandQueue(speaker.playerId, command)
+            } catch (_: MusicAssistantException) {
+                showMessage(UiMessage(R.string.cast_transport_failed))
+            }
+        }
+        return true
+    }
+
+    fun playCastItem(queueItemId: String) {
+        dispatchCastCommand { queueId, _ -> playItem(queueId, queueItemId) }
     }
 
     fun currentAudioEncoding(): AudioEncoding? = player?.audioEncoding
@@ -1077,7 +1097,7 @@ class PlaybackController(
     }
 
     fun togglePlayPause() {
-        if (casting) return
+        if (dispatchCastCommand { queueId, _ -> playPause(queueId) }) return
         playbackCommandVersion++
         playbackIntentVersion++
         unplayableRun = 0
@@ -1106,7 +1126,7 @@ class PlaybackController(
     }
 
     fun next() {
-        if (casting) return
+        if (dispatchCastCommand { queueId, _ -> next(queueId) }) return
         playbackCommandVersion++
         unplayableRun = 0
         advance()
@@ -1255,7 +1275,7 @@ class PlaybackController(
     }
 
     fun previous() {
-        if (casting) return
+        if (dispatchCastCommand { queueId, _ -> previous(queueId) }) return
         playbackCommandVersion++
         unplayableRun = 0
         val player = player ?: return
@@ -1294,7 +1314,7 @@ class PlaybackController(
     }
 
     fun previousTrack() {
-        if (casting) return
+        if (dispatchCastCommand { queueId, _ -> previous(queueId) }) return
         playbackCommandVersion++
         val snapshot = snapshot ?: return
         if (snapshot.size == 0L) return
@@ -1429,7 +1449,18 @@ class PlaybackController(
     }
 
     fun cycleRepeat() {
-        if (casting) return
+        if (dispatchCastCommand { queueId, queue ->
+                val next =
+                    when (queue?.repeatMode ?: throw MusicAssistantException.Disconnected()) {
+                        MaRepeatMode.Off, MaRepeatMode.Unknown -> MaRepeatMode.All
+                        MaRepeatMode.All -> MaRepeatMode.One
+                        MaRepeatMode.One -> MaRepeatMode.Off
+                    }
+                setRepeat(queueId, next)
+            }
+        ) {
+            return
+        }
         playbackIntentVersion++
         autoplayAttempt = null
         val next =
@@ -1452,7 +1483,12 @@ class PlaybackController(
     }
 
     fun toggleShuffle() {
-        if (casting) return
+        if (dispatchCastCommand { queueId, queue ->
+                setShuffle(queueId, !(queue ?: throw MusicAssistantException.Disconnected()).shuffleEnabled)
+            }
+        ) {
+            return
+        }
         playbackIntentVersion++
         autoplayAttempt = null
         autoplayJob?.cancel()
@@ -1496,7 +1532,7 @@ class PlaybackController(
     }
 
     fun seekTo(positionMs: Long) {
-        if (casting) return
+        if (dispatchCastCommand { queueId, _ -> seek(queueId, (positionMs / 1_000).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()) }) return
         autoplayJob?.cancel()
         playbackIntentVersion++
         networkRetry = null
