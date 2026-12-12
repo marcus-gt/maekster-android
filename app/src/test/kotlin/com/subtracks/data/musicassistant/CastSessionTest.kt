@@ -1,11 +1,17 @@
 package com.subtracks.data.musicassistant
 
+import androidx.paging.PagingDataEvent
+import androidx.paging.PagingDataPresenter
 import com.subtracks.data.prefs.MusicAssistantSettings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -254,6 +260,71 @@ class CastSessionTest {
             assertEquals(CastConnectionState.Connected, f.session.connection.value)
         }
 
+    @Test
+    fun activePagesLoad200AtATimeAndRefreshOnlyForTheTargetQueue() =
+        runTest {
+            val f = Fixture(this)
+            f.session.setSpeakerTarget("speaker")
+            tick(10)
+            f.fake.playMedia("speaker", List(205) { "opensubsonic://track/song-$it" }, MaQueueOption.Replace)
+            val presenter =
+                object : PagingDataPresenter<CastQueueItem>(StandardTestDispatcher(testScheduler)) {
+                    override suspend fun presentPagingDataEvent(event: PagingDataEvent<CastQueueItem>) = Unit
+                }
+            backgroundScope.launch {
+                f.session.queueItems.collectLatest { presenter.collectFrom(it) }
+            }
+            runCurrent()
+            assertEquals(200, presenter.size)
+            assertEquals("song-0", presenter.peek(0)?.songId)
+            presenter[199]
+            runCurrent()
+            assertEquals(205, presenter.size)
+            assertEquals("song-204", presenter.peek(204)?.songId)
+            val firstTwo = listOf("player_queues/items speaker 200 0", "player_queues/items speaker 200 200")
+            assertEquals(firstTwo, f.fake.commands.filter { it.startsWith("player_queues/items") })
+
+            f.events.emit(MaEvent.QueueItemsUpdated("leader"))
+            runCurrent()
+            assertEquals(firstTwo, f.fake.commands.filter { it.startsWith("player_queues/items") })
+            f.fake.playMedia("speaker", listOf("opensubsonic://track/replacement"), MaQueueOption.Replace)
+            runCurrent()
+            assertEquals(1, presenter.size)
+            assertEquals("replacement", presenter.peek(0)?.songId)
+            assertEquals(
+                "replacement",
+                f.session.currentItem.value
+                    ?.songId,
+            )
+
+            f.session.setSpeakerTarget(null)
+            runCurrent()
+            assertEquals(0, presenter.size)
+        }
+
+    @Test
+    fun fullQueueUpdatesAndStandaloneSeekEventsResetTheClock() =
+        runTest {
+            val f = Fixture(this)
+            f.session.setSpeakerTarget("speaker")
+            tick(10)
+            f.events.emit(MaEvent.QueueUpdated(MaPlayerQueue("speaker", state = MaPlaybackState.Playing, elapsedTime = 10.0)))
+            tick(500)
+            assertEquals(10_500L, f.session.positionMs())
+
+            f.events.emit(MaEvent.QueueTimeUpdated("leader", 40.0))
+            tick(500)
+            assertEquals(11_000L, f.session.positionMs())
+
+            f.events.emit(MaEvent.QueueTimeUpdated("speaker", 40.0))
+            tick(500)
+            assertEquals(40_500L, f.session.positionMs())
+
+            f.events.emit(MaEvent.QueueUpdated(MaPlayerQueue("speaker", state = MaPlaybackState.Paused, elapsedTime = 41.0)))
+            tick(500)
+            assertEquals(41_000L, f.session.positionMs())
+        }
+
     private fun TestScope.tick(millis: Long) {
         advanceTimeBy(millis)
         runCurrent()
@@ -268,6 +339,7 @@ class CastSessionTest {
         val offline = MutableStateFlow(false)
         val network = MutableSharedFlow<Boolean>(replay = 1).apply { tryEmit(true) }
         val access = MusicAssistantConnectionAccess()
+        val events = MutableSharedFlow<MaEvent>()
         var connects = 0
         var failedConnects = 0
         var playerRead: CompletableDeferred<Unit>? = null
@@ -275,6 +347,8 @@ class CastSessionTest {
 
         private val api =
             object : MusicAssistantApi by fake {
+                override val events = merge(fake.events, this@Fixture.events)
+
                 override suspend fun connect(
                     url: String,
                     token: String,
@@ -302,7 +376,18 @@ class CastSessionTest {
             }
 
         val session =
-            CastSession(api, settings, source, offline, network, { it.takeUnless { it == "unreadable" } }, scope.backgroundScope, access)
+            CastSession(
+                api,
+                settings,
+                source,
+                offline,
+                network,
+                { it.takeUnless { it == "unreadable" } },
+                scope.backgroundScope,
+                mapper = CastQueueMapper({ _, _ -> emptyList() }, { _, _ -> null }),
+                nowMs = { scope.testScheduler.currentTime },
+                access = access,
+            )
     }
 
     private companion object {

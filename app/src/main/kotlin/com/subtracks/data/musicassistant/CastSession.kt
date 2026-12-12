@@ -1,5 +1,10 @@
 package com.subtracks.data.musicassistant
 
+import android.os.SystemClock
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import com.subtracks.data.model.CoverArtRef
 import com.subtracks.data.prefs.MusicAssistantSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -14,6 +19,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.withIndex
@@ -30,9 +36,13 @@ class CastSession(
     networkAvailable: Flow<Boolean>,
     private val decryptToken: (String) -> String?,
     scope: CoroutineScope,
+    private val mapper: CastQueueMapper,
+    private val wallTimeMs: () -> Long = System::currentTimeMillis,
+    private val nowMs: () -> Long = SystemClock::elapsedRealtime,
     private val access: MusicAssistantConnectionAccess = MusicAssistantConnectionAccess(),
 ) {
     private data class Configuration(
+        val sourceId: Long,
         val url: String,
         val ciphertext: String?,
     )
@@ -43,6 +53,12 @@ class CastSession(
         val networkRevision: Int,
     )
 
+    private data class QueueRoute(
+        val sourceId: Long,
+        val queueId: String,
+        val revision: Long = 0,
+    )
+
     private val foreground = MutableStateFlow(false)
     private val target = MutableStateFlow<String?>(null)
     private val mutableConnection = MutableStateFlow(CastConnectionState.Off)
@@ -50,6 +66,38 @@ class CastSession(
     private val currentPlayers = MutableStateFlow<Map<String, MaPlayer>>(emptyMap())
     private val activeQueue = MutableStateFlow<MaPlayerQueue?>(null)
     val queue = activeQueue.asStateFlow()
+    private val queueRoute = MutableStateFlow<QueueRoute?>(null)
+    private val activeClock = MutableStateFlow<CastClock?>(null)
+    val clock = activeClock.asStateFlow()
+
+    val currentItem =
+        combine(
+            queueRoute.map { it?.sourceId }.distinctUntilChanged(),
+            queue.map { it?.currentItem }.distinctUntilChanged(),
+        ) { source, item ->
+            if (source == null || item == null) null else mapper.map(source, listOf(item)).single()
+        }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    val queueItems: Flow<PagingData<CastQueueItem>> =
+        queueRoute.transformLatest { route ->
+            if (route == null) {
+                emit(PagingData.empty())
+            } else {
+                val size = CastQueuePagingSource.PAGE_SIZE
+                var pageSource: CastQueuePagingSource? = null
+                try {
+                    Pager(PagingConfig(pageSize = size, initialLoadSize = size, maxSize = size * 3, enablePlaceholders = false)) {
+                        CastQueuePagingSource(api, mapper, route.sourceId, route.queueId).also { pageSource = it }
+                    }.flow.collect { emit(it) }
+                } finally {
+                    pageSource?.invalidate()
+                }
+            }
+        }
+
+    fun positionMs(): Long = clock.value?.positionAt(nowMs()) ?: 0
+
+    fun artwork(item: CastQueueItem): CoverArtRef? = mapper.artwork(item)
 
     val players =
         currentPlayers
@@ -69,7 +117,7 @@ class CastSession(
                     if (isNeeded && !isOffline && saved.enabled && sourceId != null && saved.sourceId == sourceId &&
                         saved.url.isNotBlank()
                     ) {
-                        Configuration(saved.url, saved.tokenCiphertext)
+                        Configuration(sourceId, saved.url, saved.tokenCiphertext)
                     } else {
                         null
                     }
@@ -95,7 +143,7 @@ class CastSession(
 
                     else -> {
                         try {
-                            access.use { maintainConnection(config.url, token) }
+                            access.use { maintainConnection(config, token) }
                         } catch (_: MusicAssistantException.AuthFailed) {
                             rejectedToken = token
                             mutableConnection.value = CastConnectionState.NeedsToken
@@ -115,20 +163,20 @@ class CastSession(
     }
 
     private suspend fun maintainConnection(
-        url: String,
+        configuration: Configuration,
         token: String,
     ) {
         var backoffMs = INITIAL_BACKOFF_MS
         while (true) {
             mutableConnection.value = CastConnectionState.Connecting
             try {
-                readConnection(url, token) { backoffMs = INITIAL_BACKOFF_MS }
+                readConnection(configuration, token) { backoffMs = INITIAL_BACKOFF_MS }
             } catch (failure: MusicAssistantException) {
                 if (failure is MusicAssistantException.AuthFailed) throw failure
             } finally {
                 api.disconnect()
                 currentPlayers.value = emptyMap()
-                activeQueue.value = null
+                clearQueue()
             }
             mutableConnection.value = CastConnectionState.Unreachable
             delay(backoffMs)
@@ -136,8 +184,19 @@ class CastSession(
         }
     }
 
+    private fun clearQueue() {
+        activeQueue.value = null
+        activeClock.value = null
+        queueRoute.value = null
+    }
+
+    private fun updateQueue(queue: MaPlayerQueue) {
+        activeQueue.value = queue
+        activeClock.value = CastClock.fromQueue(queue, wallTimeMs(), nowMs())
+    }
+
     private suspend fun readConnection(
-        url: String,
+        configuration: Configuration,
         token: String,
         onReady: () -> Unit,
     ) = coroutineScope {
@@ -145,6 +204,7 @@ class CastSession(
         var pendingPlayers: MutableMap<String, MaPlayer?>? = mutableMapOf()
         var queueId: String? = null
         var queueRevision = 0L
+        var pendingSeek: Pair<Double, Long>? = null
 
         fun updatePlayer(
             id: String,
@@ -177,7 +237,26 @@ class CastSession(
                         is MaEvent.QueueUpdated -> {
                             if (event.queue.queueId == queueId) {
                                 queueRevision++
-                                activeQueue.value = event.queue
+                                pendingSeek = null
+                                updateQueue(event.queue)
+                            }
+                        }
+
+                        is MaEvent.QueueItemsUpdated -> {
+                            queueRoute.value?.takeIf { it.queueId == event.queueId }?.let {
+                                queueRoute.value = it.copy(revision = it.revision + 1)
+                            }
+                        }
+
+                        is MaEvent.QueueTimeUpdated -> {
+                            if (event.queueId == queueId) {
+                                val now = nowMs()
+                                val clock = activeClock.value
+                                if (clock == null) {
+                                    pendingSeek = event.elapsedSeconds to now
+                                } else {
+                                    activeClock.value = clock.seek(event.elapsedSeconds, now)
+                                }
                             }
                         }
 
@@ -187,7 +266,7 @@ class CastSession(
                     }
                 }
             }
-        api.connect(url, token)
+        api.connect(configuration.url, token)
         val snapshot = api.players().associateBy { it.playerId }.toMutableMap()
         pendingPlayers.orEmpty().forEach { (id, player) ->
             if (player == null) snapshot.remove(id) else snapshot[id] = player
@@ -203,11 +282,19 @@ class CastSession(
                     .distinctUntilChanged()
                     .collectLatest { id ->
                         queueId = id
-                        activeQueue.value = null
+                        pendingSeek = null
+                        clearQueue()
                         if (id != null) {
+                            queueRoute.value = QueueRoute(configuration.sourceId, id)
                             val revision = queueRevision
                             val queue = api.queue(id)
-                            if (revision == queueRevision) activeQueue.value = queue
+                            if (revision == queueRevision) {
+                                updateQueue(queue)
+                                pendingSeek?.let { (seconds, sampledAt) ->
+                                    activeClock.value = activeClock.value?.seek(seconds, sampledAt)
+                                }
+                                pendingSeek = null
+                            }
                         }
                     }
             }

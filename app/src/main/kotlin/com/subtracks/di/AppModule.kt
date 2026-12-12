@@ -40,6 +40,7 @@ import com.subtracks.data.mix.SimilarSongs
 import com.subtracks.data.mix.SmartShuffle
 import com.subtracks.data.model.DownloadList
 import com.subtracks.data.model.Song
+import com.subtracks.data.musicassistant.CastQueueMapper
 import com.subtracks.data.musicassistant.CastSession
 import com.subtracks.data.musicassistant.MusicAssistantConnectionAccess
 import com.subtracks.data.musicassistant.MusicAssistantSettingsRepository
@@ -700,6 +701,10 @@ fun appModule(
             networkAvailable = networkAvailable(context.applicationContext),
             decryptToken = get<CredentialStore>()::decrypt,
             scope = get(named("playback")),
+            mapper =
+                CastQueueMapper(get<SubtracksDatabase>().queueDao()::visibleSongs) { sourceId, coverArt ->
+                    get<SourceRepository>().coverArtForSource(sourceId, coverArt)
+                },
             access = get(),
         )
     }

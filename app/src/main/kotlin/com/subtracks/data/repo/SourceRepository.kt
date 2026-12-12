@@ -225,8 +225,14 @@ class SourceRepository(
     fun coverArt(
         coverArt: String?,
         thumbnail: Boolean = false,
+    ): CoverArtRef? = coverArtForSource(null, coverArt, thumbnail)
+
+    fun coverArtForSource(
+        sourceId: Long?,
+        coverArt: String?,
+        thumbnail: Boolean = false,
     ): CoverArtRef? {
-        val current = active ?: return null
+        val current = active?.takeIf { sourceId == null || it.id == sourceId } ?: return null
         if (coverArt == null) return null
         val cacheKey = coverArtKey(current.id, coverArt, thumbnail)
         artworkStore.uri(current.id, cacheKey)?.let { return CoverArtRef(url = it, cacheKey = cacheKey) }

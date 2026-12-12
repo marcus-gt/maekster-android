@@ -1036,7 +1036,7 @@ off by default behind a settings switch. Branch `feature/casting` (created 11 De
 | CAST-01 | [Music Assistant protocol client and fake](https://github.com/marcus-gt/maekster-android/issues/92) | CAST-00 | Complete |
 | CAST-02 | [Settings toggle, server URL and token](https://github.com/marcus-gt/maekster-android/issues/93) | CAST-01 | Complete |
 | CAST-03 | [One Music Assistant connection and speaker state](https://github.com/marcus-gt/maekster-android/issues/94) | CAST-02 | Complete |
-| CAST-04 | [Map MA's queue to library items and keep the position](https://github.com/marcus-gt/maekster-android/issues/95) | CAST-03 | Not started |
+| CAST-04 | [Map MA's queue to library items and keep the position](https://github.com/marcus-gt/maekster-android/issues/95) | CAST-03 | Complete |
 | CAST-05 | ["Play on" sheet and the playback target](https://github.com/marcus-gt/maekster-android/issues/96) (scrobbling silenced while casting) | CAST-04 | Not started |
 | CAST-06 | [Transport while casting](https://github.com/marcus-gt/maekster-android/issues/97) | CAST-05 | Not started |
 | CAST-07 | [Play and enqueue while casting](https://github.com/marcus-gt/maekster-android/issues/98) | CAST-06 | Not started |
