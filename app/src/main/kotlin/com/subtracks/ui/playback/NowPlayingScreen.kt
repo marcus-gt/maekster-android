@@ -360,6 +360,10 @@ fun NowPlayingRoute(
                 showSpeakerPicker = false
             },
             onDismiss = { showSpeakerPicker = false },
+            onStopCasting = {
+                controller.stopCasting()
+                showSpeakerPicker = false
+            },
         )
     }
 

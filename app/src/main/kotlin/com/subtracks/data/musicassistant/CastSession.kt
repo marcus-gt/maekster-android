@@ -179,6 +179,48 @@ class CastSession(
         api.command(queueId, activeQueue.value?.takeIf { it.queueId == queueId })
     }
 
+    internal data class PhoneQueue(
+        val songIds: List<String>,
+        val cursor: Int,
+        val positionMs: Long,
+        val skipped: Int,
+    )
+
+    internal suspend fun readQueueForPhone(
+        api: MusicAssistantApi,
+        queueId: String,
+        sourceId: Long,
+    ): PhoneQueue {
+        val queue = api.queue(queueId)
+        val position = CastClock.fromQueue(queue, wallTimeMs(), nowMs()).positionAt(nowMs())
+        val songs = mutableListOf<String>()
+        var cursor = 0
+        var keepPosition = false
+        var offset = 0
+        var skipped = 0
+        val current = queue.currentIndex ?: 0
+        while (offset < queue.items) {
+            val limit = minOf(CastQueuePagingSource.PAGE_SIZE, queue.items - offset)
+            val items = api.queueItems(queueId, limit, offset)
+            if (items.size != limit) throw MusicAssistantException.Protocol("The speaker queue changed during hand-back")
+            val page =
+                items.mapIndexed { index, item ->
+                    queue.currentItem?.takeIf { offset + index == current && it.queueItemId == item.queueItemId } ?: item
+                }
+            mapper.mirroredSongIds(sourceId, page).forEachIndexed { index, id ->
+                if (id == null) {
+                    skipped++
+                } else {
+                    if (offset + index < current) cursor++
+                    if (offset + index == queue.currentIndex) keepPosition = true
+                    songs += id
+                }
+            }
+            offset += items.size
+        }
+        return PhoneQueue(songs, cursor.coerceAtMost(songs.lastIndex).coerceAtLeast(0), if (keepPosition) position else 0, skipped)
+    }
+
     private suspend fun maintainConnection(
         configuration: Configuration,
         token: String,

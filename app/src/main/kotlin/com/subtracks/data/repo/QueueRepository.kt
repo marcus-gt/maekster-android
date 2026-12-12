@@ -684,6 +684,42 @@ class QueueRepository(
         orderCache.clear()
     }
 
+    internal suspend fun replaceWithSpeakerQueue(
+        sourceId: Long,
+        songIds: List<String>,
+        cursor: Int,
+        positionMs: Long,
+    ) {
+        cursorMutex.withLock {
+            db.useWriterConnection { transactor ->
+                transactor.immediateTransaction {
+                    dao.clear()
+                    dao.clearUpNext()
+                    dao.insert(songIds.mapIndexed { index, id -> songEntry(sourceId, id).copy(position = index.toLong()) })
+                    dao.setCursor(
+                        cursorRow().copy(
+                            queuePosition = cursor.toLong(),
+                            positionMs = positionMs,
+                            positionSongId = songIds[cursor],
+                            upNextAnchor = 0,
+                            sourceLabel = null,
+                            extensionStart = null,
+                            shuffleEnabled = false,
+                            shuffleSeed = 0,
+                            shuffleSize = 0,
+                            shuffleRemoved = null,
+                            shuffleLinear = false,
+                        ),
+                    )
+                    db.queueOrderDao().prune()
+                }
+            }
+            shuffleRemoved = null
+            queueVersion.incrementAndGet()
+            orderCache.clear()
+        }
+    }
+
     suspend fun snapshot(): QueueSnapshot {
         val version = queueVersion.get()
         val loaded =

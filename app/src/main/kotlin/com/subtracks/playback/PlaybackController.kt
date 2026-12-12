@@ -235,11 +235,13 @@ class PlaybackController(
         restoreSpeakerJob?.cancel()
         scope.launch {
             startLock.withLock {
-                if (target is PlaybackTarget.Speaker) {
-                    if (!castEnabled.value || !transferPlayingPhone(target)) return@withLock
+                if (target == PlaybackTarget.Phone && casting) {
+                    leaveSpeaker(resumeOnPhone = true)
+                } else {
+                    if (target is PlaybackTarget.Speaker && (!castEnabled.value || !transferPlayingPhone(target))) return@withLock
+                    applyTarget(target)
+                    castPreferences?.setMusicAssistantSpeaker((target as? PlaybackTarget.Speaker)?.playerId)
                 }
-                applyTarget(target)
-                castPreferences?.setMusicAssistantSpeaker((target as? PlaybackTarget.Speaker)?.playerId)
             }
         }
     }
@@ -264,7 +266,57 @@ class PlaybackController(
         }
     }
 
-    private fun applyTarget(target: PlaybackTarget) {
+    fun stopCasting() {
+        scope.launch { startLock.withLock { leaveSpeaker(resumeOnPhone = false) } }
+    }
+
+    private suspend fun leaveSpeaker(resumeOnPhone: Boolean) {
+        val speaker = target.value as? PlaybackTarget.Speaker ?: return
+        val session = castSession ?: return
+        val sourceId = sourceRepository.activeSourceIdOnce() ?: return
+        var resume = false
+        try {
+            session.commandQueue(speaker.playerId) { queueId, _ ->
+                pause(queueId)
+                if (resumeOnPhone) {
+                    val imported = session.readQueueForPhone(this, queueId, sourceId)
+                    if (sourceRepository.activeSourceIdOnce() != sourceId) throw MusicAssistantException.Disconnected()
+                    if (imported.songIds.isNotEmpty()) {
+                        queueRepository.replaceWithSpeakerQueue(sourceId, imported.songIds, imported.cursor, imported.positionMs)
+                        resume = true
+                    }
+                    if (imported.skipped > 0) {
+                        showMessage(
+                            UiMessage(
+                                args = listOf(imported.skipped),
+                                pluralsId = R.plurals.cast_missing_on_phone,
+                                quantity = imported.skipped,
+                            ),
+                        )
+                    }
+                }
+                applyTarget(PlaybackTarget.Phone, restorePhone = !resume)
+            }
+        } catch (_: MusicAssistantException) {
+            showMessage(UiMessage(R.string.cast_transport_failed))
+            return
+        }
+        castPreferences?.setMusicAssistantSpeaker(null)
+        if (resume) {
+            playbackCommandVersion++
+            if (player == null) {
+                handBackPlaybackIntent = playbackCommandVersion
+                connect()
+            } else {
+                restoreLocked(autoplay = true)
+            }
+        }
+    }
+
+    private fun applyTarget(
+        target: PlaybackTarget,
+        restorePhone: Boolean = true,
+    ) {
         val previous = selectedTarget.value
         val speaker = target as? PlaybackTarget.Speaker
         selectedTarget.value = target
@@ -276,7 +328,7 @@ class PlaybackController(
             autoplayJob?.cancel()
             networkRetry = null
             player?.pause()
-        } else if (speaker == null && previous != PlaybackTarget.Phone) {
+        } else if (speaker == null && previous != PlaybackTarget.Phone && restorePhone) {
             if (snapshot == null && player != null) scope.launch { restore() } else refresh()
         }
     }
@@ -391,6 +443,7 @@ class PlaybackController(
     private var player: PlayerHandle? = null
     private var connecting = false
     private var pendingPlay: PendingPlay? = null
+    private var handBackPlaybackIntent: Long? = null
     private var networkRetry: NetworkRetry? = null
     private var playbackIntentVersion = 0L
     private var playbackCommandVersion = 0L
@@ -1738,82 +1791,88 @@ class PlaybackController(
 
     private suspend fun restore() =
         startLock.withLock {
-            if (casting) return@withLock
-            autoplayPreference?.first()?.let { autoplayEnabled = it }
-            windowJob?.cancel()
-            windowStart = 0
-            windowEnd = -1
-            endedHandled = false
-            val modes = queueRepository.modes()
-            shuffleEnabled = modes.shuffle
-            repeatMode = modes.repeat.toRepeatMode()
-            player?.setRepeatOne(repeatMode == RepeatMode.One)
-            // A song left to finish after its library was hidden is not resumed.
-            queueRepository.dropFinishing()
-            var snapshot = queueRepository.snapshot()
-            if (shuffleEnabled && !snapshot.shuffled && snapshot.contextSize > 0L) {
-                val start = snapshot.anchorContextPlay(queueRepository.cursor()).coerceIn(0, snapshot.contextSize - 1)
-                val flat = snapshot.flatContext(start) ?: start
-                queueRepository.setShuffle(pinnedSeed(snapshot.contextSize, flat))
-                queueRepository.setCursor(0)
-                snapshot = queueRepository.snapshot()
-            } else if (!snapshot.shuffled) {
-                shuffleEnabled = false
-            }
-            updateQueueKind()
+            val autoplay = handBackPlaybackIntent == playbackCommandVersion
+            handBackPlaybackIntent = null
+            restoreLocked(autoplay)
+        }
+
+    private suspend fun restoreLocked(autoplay: Boolean) {
+        if (casting) return
+        autoplayPreference?.first()?.let { autoplayEnabled = it }
+        windowJob?.cancel()
+        windowStart = 0
+        windowEnd = -1
+        endedHandled = false
+        val modes = queueRepository.modes()
+        shuffleEnabled = modes.shuffle
+        repeatMode = modes.repeat.toRepeatMode()
+        player?.setRepeatOne(repeatMode == RepeatMode.One)
+        // A song left to finish after its library was hidden is not resumed.
+        queueRepository.dropFinishing()
+        var snapshot = queueRepository.snapshot()
+        if (shuffleEnabled && !snapshot.shuffled && snapshot.contextSize > 0L) {
+            val start = snapshot.anchorContextPlay(queueRepository.cursor()).coerceIn(0, snapshot.contextSize - 1)
+            val flat = snapshot.flatContext(start) ?: start
+            queueRepository.setShuffle(pinnedSeed(snapshot.contextSize, flat))
+            queueRepository.setCursor(0)
+            snapshot = queueRepository.snapshot()
+        } else if (!snapshot.shuffled) {
+            shuffleEnabled = false
+        }
+        updateQueueKind()
+        this.snapshot = snapshot
+        val queueSourceId =
+            snapshot.entries
+                .firstOrNull()
+                ?.entry
+                ?.sourceId
+        val activeId = sourceRepository.activeSourceIdOnce()
+        if (snapshot.size == 0L || (queueSourceId != null && activeId != null && queueSourceId != activeId)) {
+            stopLocked()
+            return
+        }
+        this.queueSourceId = queueSourceId
+        var savedPositionMs = queueRepository.cursorPositionMs().coerceAtLeast(0)
+        val savedSongId = queueRepository.positionSongId()
+        val cursor = queueRepository.cursor().coerceIn(0, snapshot.size - 1)
+        val anchor = queueRepository.reanchorFor(snapshot, cursor)
+        if (anchor.changed) {
+            snapshot = queueRepository.snapshot()
             this.snapshot = snapshot
-            val queueSourceId =
-                snapshot.entries
-                    .firstOrNull()
-                    ?.entry
-                    ?.sourceId
-            val activeId = sourceRepository.activeSourceIdOnce()
-            if (snapshot.size == 0L || (queueSourceId != null && activeId != null && queueSourceId != activeId)) {
-                stopLocked()
-                return@withLock
-            }
-            this.queueSourceId = queueSourceId
-            var savedPositionMs = queueRepository.cursorPositionMs().coerceAtLeast(0)
-            val savedSongId = queueRepository.positionSongId()
-            val cursor = queueRepository.cursor().coerceIn(0, snapshot.size - 1)
-            val anchor = queueRepository.reanchorFor(snapshot, cursor)
-            if (anchor.changed) {
-                snapshot = queueRepository.snapshot()
-                this.snapshot = snapshot
-                queueRepository.setCursor(anchor.position)
+            queueRepository.setCursor(anchor.position)
+            queueRepository.setPosition(savedPositionMs, savedSongId)
+        }
+        var start = anchor.position
+        if (savedSongId != null) {
+            // A sync may have added or removed songs since the save, shifting positions. Find the saved
+            // song near the cursor; if it is gone, resume the track now at the cursor from its start.
+            val found = restoredSongPosition(snapshot, start, savedSongId)
+            if (found == null) {
+                Log.i("playback", "restore: saved song $savedSongId is gone; starting the next track")
+                savedPositionMs = 0
+                queueRepository.setPosition(0, null)
+            } else if (found != start) {
+                start = found
+                queueRepository.setCursor(found)
                 queueRepository.setPosition(savedPositionMs, savedSongId)
             }
-            var start = anchor.position
-            if (savedSongId != null) {
-                // A sync may have added or removed songs since the save, shifting positions. Find the saved
-                // song near the cursor; if it is gone, resume the track now at the cursor from its start.
-                val found = restoredSongPosition(snapshot, start, savedSongId)
-                if (found == null) {
-                    Log.i("playback", "restore: saved song $savedSongId is gone; starting the next track")
-                    savedPositionMs = 0
-                    queueRepository.setPosition(0, null)
-                } else if (found != start) {
-                    start = found
-                    queueRepository.setCursor(found)
-                    queueRepository.setPosition(savedPositionMs, savedSongId)
-                }
-            }
-            lastSavedPositionMs = savedPositionMs
-            if (offlineByNetwork) {
-                // The network may only be missing for a moment (a process started in the background sees it late), so
-                // the saved song keeps its place among the downloaded songs instead of the queue being dropped.
-                queueRepository
-                    .itemAt(snapshot, start)
-                    ?.song
-                    ?.id
-                    ?.let { keptStream = start to it }
-            }
-            loadWindow(start, autoplay = false, startPositionMs = savedPositionMs)
-            if (!refillActive) {
-                truncateAutoplayLocked()
-                refresh()
-            }
         }
+        lastSavedPositionMs = savedPositionMs
+        if (offlineByNetwork) {
+            // The network may only be missing for a moment (a process started in the background sees it late), so
+            // the saved song keeps its place among the downloaded songs instead of the queue being dropped.
+            queueRepository
+                .itemAt(snapshot, start)
+                ?.song
+                ?.id
+                ?.let { keptStream = start to it }
+        }
+        loadWindow(start, autoplay = autoplay, startPositionMs = savedPositionMs)
+        if (!refillActive) {
+            truncateAutoplayLocked()
+            refresh()
+        }
+    }
 
     /** The position of [songId] closest to [cursor] within one bounded window, or null when it is not there. */
     private suspend fun restoredSongPosition(

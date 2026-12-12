@@ -166,7 +166,7 @@ class PlaybackControllerTest {
                 networkAvailable = networkAvailable,
                 decryptToken = { it },
                 scope = scope,
-                mapper = CastQueueMapper({ _, _ -> emptyList() }, { _, _ -> null }),
+                mapper = CastQueueMapper(db.queueDao()::visibleSongs, { _, _ -> null }),
                 nowMs = { System.nanoTime() / 1_000_000 },
             )
         return PlaybackController(
@@ -364,6 +364,104 @@ class PlaybackControllerTest {
             fake.commands.filter { it.startsWith("player_queues/play_media ") || it.startsWith("player_queues/seek ") },
         )
         assertEquals(1L, runBlocking { queues.snapshot().upNextSize })
+    }
+
+    @Test
+    fun switchingBackKeepsTheSpeakerOrderAndPositionAcrossPagesAndSkipsMissingSongs() {
+        val (casting, fake) = castFixture()
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+        await { casting.castSession?.queue?.value != null }
+        val ids = List(200) { "s5" } + listOf("missing", "s3", "s1", "s3")
+        runBlocking {
+            withContext(dispatcher) {
+                fake.playMedia("speaker", ids.map { "opensubsonic://track/$it" }, MaQueueOption.Replace, null, null)
+                fake.setShuffle("speaker", true)
+                fake.playIndex("speaker", 201)
+                fake.seek("speaker", 12)
+                fake.commands.clear()
+            }
+        }
+
+        casting.selectPlaybackTarget(PlaybackTarget.Phone)
+        await { casting.target.value == PlaybackTarget.Phone && handle.isPlaying }
+        assertEquals(
+            listOf(
+                "player_queues/pause speaker",
+                "player_queues/get speaker",
+                "player_queues/items speaker 200 0",
+                "player_queues/items speaker 4 200",
+            ),
+            fake.commands.toList(),
+        )
+        assertEquals("s3", handle.currentItem?.id)
+        assertEquals(12_000L, handle.currentPositionMs)
+        runBlocking {
+            val snapshot = queues.snapshot()
+            assertEquals(ids.filterNot { it == "missing" }, snapshot.entries.map { it.entry.refId })
+            assertEquals(200L, queues.cursor())
+            assertEquals(12_000L, queues.cursorPositionMs())
+            assertEquals(false, snapshot.shuffled)
+            assertNull(prefs.musicAssistantSpeaker().first())
+        }
+        assertEquals(1, castUiMessages.single().quantity)
+    }
+
+    @Test
+    fun switchingBackWhenTheCurrentTrackIsMissingStartsTheNextTrackFromZero() {
+        val (casting, fake) = castFixture()
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+        await { casting.castSession?.queue?.value != null }
+        runBlocking {
+            withContext(dispatcher) {
+                fake.playMedia(
+                    "speaker",
+                    listOf("s1", "missing", "s2").map { "opensubsonic://track/$it" },
+                    MaQueueOption.Replace,
+                    null,
+                    null,
+                )
+                fake.playIndex("speaker", 1)
+                fake.seek("speaker", 12)
+            }
+        }
+
+        casting.selectPlaybackTarget(PlaybackTarget.Phone)
+        await { handle.isPlaying }
+        assertEquals("s2", handle.currentItem?.id)
+        assertEquals(0L, handle.currentPositionMs)
+        assertEquals(1, castUiMessages.single().quantity)
+    }
+
+    @Test
+    fun stoppingCastingPausesTheSpeakerWithoutReplacingOrPlayingThePhoneQueue() {
+        val (casting, fake) = castFixture()
+        casting.playSong(1, "s1")
+        await { handle.isPlaying }
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+        await { casting.target.value == PlaybackTarget.Speaker("speaker") && !handle.playWhenReady }
+        casting.playSong(1, "s2")
+        await {
+            casting.state.value.item
+                ?.id == "s2"
+        }
+        runBlocking { withContext(dispatcher) { fake.commands.clear() } }
+
+        casting.stopCasting()
+        await { casting.target.value == PlaybackTarget.Phone }
+        assertFalse(handle.playWhenReady)
+        assertEquals("s1", handle.currentItem?.id)
+        assertEquals(listOf("player_queues/pause speaker"), fake.commands)
+        runBlocking {
+            assertEquals(
+                "s1",
+                queues
+                    .snapshot()
+                    .entries
+                    .single()
+                    .entry.refId,
+            )
+            assertNull(prefs.musicAssistantSpeaker().first())
+        }
     }
 
     @Test

@@ -49,6 +49,15 @@ class CastQueueMapper(
         }
     }
 
+    internal suspend fun mirroredSongIds(
+        sourceId: Long,
+        items: List<MaQueueItem>,
+    ): List<String?> {
+        val ids = items.map { it.songId() }
+        val visible = visibleSongs(sourceId, ids.filterNotNull().distinct()).mapTo(mutableSetOf()) { it.song.id }
+        return ids.map { it?.takeIf(visible::contains) }
+    }
+
     fun artwork(item: CastQueueItem): CoverArtRef? = item.coverArtId?.let { coverArt(item.sourceId, it) }
 
     private fun MaQueueItem.songId(): String? =

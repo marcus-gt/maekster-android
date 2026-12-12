@@ -33,6 +33,7 @@ internal fun SpeakerPicker(
     onSelect: (PlaybackTarget) -> Unit,
     onDismiss: () -> Unit,
     colors: ColorScheme = MaterialTheme.colorScheme,
+    onStopCasting: (() -> Unit)? = null,
 ) {
     MaterialTheme(colorScheme = colors) {
         ModalBottomSheet(
@@ -57,6 +58,13 @@ internal fun SpeakerPicker(
                         modifier = Modifier.clickable { onSelect(PlaybackTarget.Phone) },
                         colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                     )
+                }
+                if (target is PlaybackTarget.Speaker && onStopCasting != null) {
+                    item {
+                        TextButton(onClick = onStopCasting, modifier = Modifier.padding(horizontal = 16.dp)) {
+                            Text(stringResource(R.string.cast_stop_casting))
+                        }
+                    }
                 }
                 items(players, key = MaPlayer::playerId) { player ->
                     val speaker = PlaybackTarget.Speaker(player.playerId)
