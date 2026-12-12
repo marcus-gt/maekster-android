@@ -526,6 +526,8 @@
     </plurals>
     <string name="settings_discover_sections">Discover sections</string>
     <string name="home_section_artist_picks">Artist picks</string>
+    <string name="stop_music_on_swipe_away">Stop music when the app is swiped away</string>
+    <string name="stop_music_on_swipe_away_description">Pause playback on this phone or on your speakers when you remove the app from Recents.</string>
     <string name="autoplay_similar">Autoplay similar</string>
     <string name="similar_artists_title">Similar artists</string>
     <string name="similar_artists_refresh">Find similar artists</string>

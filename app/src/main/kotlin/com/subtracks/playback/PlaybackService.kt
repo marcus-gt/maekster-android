@@ -36,6 +36,7 @@ import com.subtracks.R
 import com.subtracks.UserAgent
 import com.subtracks.data.db.SubtracksDatabase
 import com.subtracks.data.musicassistant.CastSession
+import com.subtracks.data.musicassistant.MusicAssistantException
 import com.subtracks.data.net.ServerHeaders
 import com.subtracks.data.prefs.UserPreferences
 import com.subtracks.data.repo.LibraryRepository
@@ -50,8 +51,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import org.koin.core.context.GlobalContext
 import java.io.File
@@ -62,6 +65,7 @@ class PlaybackService : MediaSessionService() {
     private var localPlayer: Player? = null
     private var remotePlayer: MusicAssistantPlayer? = null
     private var targetJob: Job? = null
+    private var taskRemovalJob: Job? = null
     private var castStarJob: Job? = null
     private var starSourceId: Long? = null
     private var artworkLoader: CoverArtBitmapLoader? = null
@@ -245,16 +249,42 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
-    // Swiping the app away from recents closes it: playback pauses and the service stops, as in Spotify (D8).
-    // The queue and position stay saved, so the app or the Resume shortcut picks up from there.
-    // The app's own controller still binds the service, so stopSelf alone would leave it, and a paused media
-    // notification, alive. Releasing the session disconnects every controller; the app reconnects on its next start.
-    @OptIn(UnstableApi::class)
     override fun onTaskRemoved(rootIntent: Intent?) {
-        Log.i("playback", "task removed: pausing and stopping")
-        localPlayer?.let { historyTracker?.sample(it) }
-        if (remotePlayer == null) pauseAllPlayersAndStopSelf() else stopSelf()
-        releaseSession()
+        if (session == null || taskRemovalJob?.isActive == true) return
+        taskRemovalJob =
+            scope.launch {
+                val koin = GlobalContext.get()
+                val stopMusic = koin.get<UserPreferences>().stopMusicOnSwipeAway().first()
+                val playback = koin.get<PlaybackController>()
+                val cast = koin.get<CastSession>()
+                val speaker = playback.target.value as? PlaybackTarget.Speaker
+                val phone = localPlayer
+                if (speaker == null && !stopMusic && phone?.playWhenReady == true &&
+                    (phone.playbackState == Player.STATE_READY || phone.playbackState == Player.STATE_BUFFERING)
+                ) {
+                    return@launch
+                }
+
+                try {
+                    if (speaker == null) {
+                        phone?.pause()
+                        playback.savePositionOnTaskRemoval()
+                    } else if (stopMusic) {
+                        withTimeoutOrNull(CAST_SWIPE_PAUSE_TIMEOUT_MS) {
+                            try {
+                                cast.commandQueue(speaker.playerId) { queueId, _ -> pause(queueId) }
+                            } catch (_: MusicAssistantException) {
+                                Log.w("playback", "could not pause speaker on task removal")
+                            }
+                        }
+                    }
+                } finally {
+                    cast.suspendUntilForeground()
+                    // The app's controller still binds the service. Releasing the session disconnects it.
+                    stopSelf()
+                    releaseSession()
+                }
+            }
     }
 
     private fun observeStar(
@@ -334,6 +364,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
+        private const val CAST_SWIPE_PAUSE_TIMEOUT_MS = 1_000L
+
         internal var phonePlayer: Player? = null
             private set
     }

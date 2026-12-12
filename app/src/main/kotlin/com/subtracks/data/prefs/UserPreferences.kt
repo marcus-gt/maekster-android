@@ -456,6 +456,14 @@ class UserPreferences(
 
     private val discoverLayoutKey = stringPreferencesKey("discover_layout")
 
+    private val stopMusicOnSwipeAwayKey = booleanPreferencesKey("stop_music_on_swipe_away")
+
+    fun stopMusicOnSwipeAway(): Flow<Boolean> = store.data.map { it[stopMusicOnSwipeAwayKey] ?: true }
+
+    suspend fun setStopMusicOnSwipeAway(enabled: Boolean) {
+        store.edit { it[stopMusicOnSwipeAwayKey] = enabled }
+    }
+
     fun autoplaySimilar(): Flow<Boolean> = store.data.map { it[autoplaySimilarKey] ?: false }
 
     suspend fun setAutoplaySimilar(enabled: Boolean) {

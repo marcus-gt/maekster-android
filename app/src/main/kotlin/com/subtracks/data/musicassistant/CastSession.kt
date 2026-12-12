@@ -63,6 +63,7 @@ class CastSession(
 
     private val queueCommands = Mutex()
     private val foreground = MutableStateFlow(false)
+    private val suspendedUntilForeground = MutableStateFlow(false)
     private val target = MutableStateFlow<String?>(null)
     private val mutableConnection = MutableStateFlow(CastConnectionState.Off)
     val connection = mutableConnection.asStateFlow()
@@ -165,8 +166,8 @@ class CastSession(
     init {
         scope.launch {
             val needed =
-                combine(foreground, target, access.testing) { visible, speaker, testing ->
-                    !testing && (visible || speaker != null)
+                combine(foreground, target, access.testing, suspendedUntilForeground) { visible, speaker, testing, suspended ->
+                    !suspended && !testing && (visible || speaker != null)
                 }
             val configuration =
                 combine(settings, activeSourceId, offline, needed) { saved, sourceId, isOffline, isNeeded ->
@@ -212,6 +213,11 @@ class CastSession(
 
     fun setForeground(visible: Boolean) {
         foreground.value = visible
+        if (visible) suspendedUntilForeground.value = false
+    }
+
+    internal fun suspendUntilForeground() {
+        suspendedUntilForeground.value = true
     }
 
     fun setSpeakerTarget(playerId: String?) {

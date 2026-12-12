@@ -2721,6 +2721,12 @@ class PlaybackController(
             }
     }
 
+    internal suspend fun savePositionOnTaskRemoval() {
+        val player = player ?: return
+        val songId = player.currentItem?.id ?: return
+        queueRepository.setPosition(player.currentPositionMs, songId)
+    }
+
     private fun savePosition() {
         val player = player ?: return
         val positionMs = player.currentPositionMs

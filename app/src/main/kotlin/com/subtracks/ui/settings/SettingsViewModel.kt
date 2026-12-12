@@ -131,6 +131,13 @@ class SettingsViewModel(
 
     val discoverLayout =
         userPreferences.discoverLayout().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DiscoverLayout())
+    val stopMusicOnSwipeAway =
+        userPreferences.stopMusicOnSwipeAway().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    fun setStopMusicOnSwipeAway(enabled: Boolean) {
+        viewModelScope.launch { userPreferences.setStopMusicOnSwipeAway(enabled) }
+    }
+
     val autoplaySimilar = userPreferences.autoplaySimilar().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     val freshReleasesEnabled = userPreferences.freshReleasesEnabled().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     val externalArtistImagesEnabled =

@@ -191,6 +191,7 @@ fun SettingsRoute(
     val materialYou by viewModel.materialYou.collectAsStateWithLifecycle()
     val homeLayout by viewModel.homeLayout.collectAsStateWithLifecycle()
     val discoverLayout by viewModel.discoverLayout.collectAsStateWithLifecycle()
+    val stopMusicOnSwipeAway by viewModel.stopMusicOnSwipeAway.collectAsStateWithLifecycle()
     val autoplaySimilar by viewModel.autoplaySimilar.collectAsStateWithLifecycle()
     val freshReleasesEnabled by viewModel.freshReleasesEnabled.collectAsStateWithLifecycle()
     val externalArtistImagesEnabled by viewModel.externalArtistImagesEnabled.collectAsStateWithLifecycle()
@@ -218,6 +219,8 @@ fun SettingsRoute(
         onHomeLayoutChange = viewModel::setHomeLayout,
         discoverLayout = discoverLayout,
         onDiscoverLayoutChange = viewModel::setDiscoverLayout,
+        stopMusicOnSwipeAway = stopMusicOnSwipeAway,
+        onStopMusicOnSwipeAwayChange = viewModel::setStopMusicOnSwipeAway,
         autoplaySimilar = autoplaySimilar,
         onAutoplayChange = viewModel::setAutoplaySimilar,
         freshReleasesEnabled = freshReleasesEnabled,
@@ -309,6 +312,8 @@ fun SettingsScreen(
     discoverLayout: DiscoverLayout = DiscoverLayout(),
     onDiscoverLayoutChange: (DiscoverLayout) -> Unit = {},
     autoplaySimilar: Boolean = false,
+    stopMusicOnSwipeAway: Boolean = true,
+    onStopMusicOnSwipeAwayChange: (Boolean) -> Unit = {},
     onAutoplayChange: (Boolean) -> Unit = {},
     freshReleasesEnabled: Boolean = false,
     onFreshReleasesChange: (Boolean) -> Unit = {},
@@ -478,6 +483,14 @@ fun SettingsScreen(
                 }
 
                 SettingsPage.Playback -> {
+                    item {
+                        SwitchRow(
+                            title = stringResource(R.string.stop_music_on_swipe_away),
+                            description = stringResource(R.string.stop_music_on_swipe_away_description),
+                            checked = stopMusicOnSwipeAway,
+                            onCheckedChange = onStopMusicOnSwipeAwayChange,
+                        )
+                    }
                     item {
                         SwitchRow(
                             title = stringResource(R.string.autoplay_similar),
