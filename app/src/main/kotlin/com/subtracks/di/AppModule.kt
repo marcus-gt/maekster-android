@@ -697,6 +697,7 @@ fun appModule(
     }
     single {
         val prefs = get<UserPreferences>()
+        val history = get<SubtracksDatabase>().playEventDao()
         CastSession(
             api = OkHttpMusicAssistantApi(),
             settings = prefs.musicAssistant(),
@@ -710,6 +711,7 @@ fun appModule(
                     get<SourceRepository>().coverArtForSource(sourceId, coverArt)
                 },
             access = get(),
+            savePlay = { event -> history.insert(event.copy(genre = history.firstGenre(event.sourceId, event.songId))) },
         )
     }
     viewModel { MusicAssistantSettingsViewModel(get()) }

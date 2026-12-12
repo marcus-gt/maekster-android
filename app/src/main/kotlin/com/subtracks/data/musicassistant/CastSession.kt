@@ -5,7 +5,10 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
 import com.subtracks.data.model.CoverArtRef
+import com.subtracks.data.model.PlayEvent
 import com.subtracks.data.prefs.MusicAssistantSettings
+import com.subtracks.log.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -37,11 +40,12 @@ class CastSession(
     offline: Flow<Boolean>,
     networkAvailable: Flow<Boolean>,
     private val decryptToken: (String) -> String?,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val mapper: CastQueueMapper,
     private val wallTimeMs: () -> Long = System::currentTimeMillis,
     private val nowMs: () -> Long = SystemClock::elapsedRealtime,
     private val access: MusicAssistantConnectionAccess = MusicAssistantConnectionAccess(),
+    private val savePlay: suspend (PlayEvent) -> Unit = {},
 ) {
     private data class Configuration(
         val sourceId: Long,
@@ -53,6 +57,12 @@ class CastSession(
         val configuration: Configuration?,
         val networkAvailable: Boolean,
         val networkRevision: Int,
+    )
+
+    private data class HistoryOccurrence(
+        val item: MaQueueItem,
+        val startedAtMs: Long,
+        val secondsPlayed: Double = 0.0,
     )
 
     private data class QueueRoute(
@@ -442,6 +452,35 @@ class CastSession(
         var queueId: String? = null
         var queueRevision = 0L
         var pendingSeek: Pair<Double, Long>? = null
+        var occurrence: HistoryOccurrence? = null
+
+        fun updateTargetQueue(queue: MaPlayerQueue) {
+            val previous = occurrence
+            val item = queue.currentItem
+            if (previous?.item?.queueItemId != item?.queueItemId) {
+                occurrence = item?.let { HistoryOccurrence(it, wallTimeMs()) }
+                if (previous != null && previous.secondsPlayed >= MINIMUM_LISTENED_SECONDS) {
+                    scope.launch {
+                        try {
+                            mapper
+                                .playHistorySnapshot(
+                                    configuration.sourceId,
+                                    previous.item,
+                                    previous.startedAtMs,
+                                    previous.secondsPlayed.toPositionMs(),
+                                )?.let { savePlay(it) }
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (failure: Exception) {
+                            Log.w("casting", "failed to save listening history", failure)
+                        }
+                    }
+                }
+            } else if (previous != null && item != null) {
+                occurrence = previous.copy(item = item)
+            }
+            updateQueue(queue)
+        }
 
         fun updatePlayer(
             id: String,
@@ -478,7 +517,7 @@ class CastSession(
                             if (event.queue.queueId == queueId) {
                                 queueRevision++
                                 pendingSeek = null
-                                updateQueue(event.queue)
+                                updateTargetQueue(event.queue)
                             }
                         }
 
@@ -500,8 +539,14 @@ class CastSession(
                             }
                         }
 
-                        else -> {
-                            Unit
+                        is MaEvent.MediaItemPlayed -> {
+                            val current = occurrence
+                            val seconds = event.secondsPlayed
+                            if (current != null && event.uri != null && event.uri == current.item.mediaItem?.uri &&
+                                seconds != null && seconds.isFinite() && seconds >= 0
+                            ) {
+                                occurrence = current.copy(secondsPlayed = seconds)
+                            }
                         }
                     }
                 }
@@ -522,6 +567,7 @@ class CastSession(
                     .distinctUntilChanged()
                     .collectLatest { id ->
                         queueId = id
+                        occurrence = null
                         pendingSeek = null
                         clearQueue()
                         if (id != null) {
@@ -529,7 +575,7 @@ class CastSession(
                             val revision = queueRevision
                             val queue = api.queue(id)
                             if (revision == queueRevision) {
-                                updateQueue(queue)
+                                updateTargetQueue(queue)
                                 pendingSeek?.let { (seconds, sampledAt) ->
                                     activeClock.value = activeClock.value?.seek(seconds, sampledAt)
                                 }
@@ -549,6 +595,7 @@ class CastSession(
     ): Map<String, MaPlayer> = if (player == null) this - id else this + (id to player)
 
     private companion object {
+        const val MINIMUM_LISTENED_SECONDS = 30.0
         const val INITIAL_BACKOFF_MS = 1_000L
         const val MAX_BACKOFF_MS = 30_000L
         const val PLAYER_UPDATE_DELAY_MS = 100L

@@ -2,6 +2,7 @@ package com.subtracks.data.musicassistant
 
 import com.subtracks.data.model.AlbumSongItem
 import com.subtracks.data.model.CoverArtRef
+import com.subtracks.data.model.PlayEvent
 
 data class CastQueueItem(
     val queueItemId: String,
@@ -47,6 +48,30 @@ class CastQueueMapper(
                     },
             )
         }
+    }
+
+    internal suspend fun playHistorySnapshot(
+        sourceId: Long,
+        item: MaQueueItem,
+        startedAtMs: Long,
+        listenedMs: Long,
+    ): PlayEvent? {
+        val id = item.songId() ?: return null
+        val song = visibleSongs(sourceId, listOf(id)).singleOrNull()?.song
+        val media = item.mediaItem
+        return PlayEvent(
+            sourceId = sourceId,
+            songId = id,
+            playedAt = startedAtMs / 1_000,
+            title = song?.title ?: media?.name ?: item.name.orEmpty(),
+            artist = song?.artist ?: media?.artistNames?.takeIf { it.isNotEmpty() }?.joinToString(", "),
+            album = song?.album ?: media?.album?.name,
+            durationMs = song?.duration?.times(1_000) ?: (item.durationSeconds ?: media?.durationSeconds)?.toPositionMs(),
+            listenedMs = listenedMs,
+            libraryId = song?.libraryId,
+            artistId = song?.artistId,
+            albumId = song?.albumId,
+        )
     }
 
     internal suspend fun mirroredSongIds(

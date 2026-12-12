@@ -2,6 +2,9 @@ package com.subtracks.data.musicassistant
 
 import androidx.paging.PagingDataEvent
 import androidx.paging.PagingDataPresenter
+import com.subtracks.data.model.AlbumSongItem
+import com.subtracks.data.model.PlayEvent
+import com.subtracks.data.model.Song
 import com.subtracks.data.prefs.MusicAssistantSettings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -557,6 +560,160 @@ class CastSessionTest {
         return f
     }
 
+    @Test
+    fun recordsThirtySecondsOnlyWhenTheCurrentItemChanges() =
+        runTest {
+            val f = historyFixture()
+            val first = historyItem("first")
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(first)))
+            f.events.emit(MaEvent.MediaItemPlayed(first.mediaItem?.uri, 30.0, false))
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(first.copy(name = "Updated"))))
+            runCurrent()
+            assertEquals(emptyList<PlayEvent>(), f.history)
+
+            val second = historyQueue(historyItem("second"))
+            f.events.emit(MaEvent.QueueUpdated(second))
+            f.events.emit(MaEvent.QueueUpdated(second))
+            runCurrent()
+            assertEquals(
+                PlayEvent(
+                    sourceId = 1,
+                    songId = "song-first",
+                    playedAt = 100,
+                    title = "Track first",
+                    artist = "Test artist",
+                    album = null,
+                    durationMs = 120_000,
+                    listenedMs = 30_000,
+                ),
+                f.history.single(),
+            )
+        }
+
+    @Test
+    fun skipsShortPlaysAndDoesNotCarryProgressIntoTheNextItem() =
+        runTest {
+            val f = historyFixture()
+            val first = historyItem("first")
+            val second = historyItem("second")
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(first)))
+            f.events.emit(MaEvent.MediaItemPlayed(first.mediaItem?.uri, 30.0, false))
+            f.events.emit(MaEvent.MediaItemPlayed(first.mediaItem?.uri, 29.0, false))
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(second)))
+            f.events.emit(MaEvent.MediaItemPlayed(first.mediaItem?.uri, 35.0, false))
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(historyItem("third"))))
+            runCurrent()
+            assertEquals(emptyList<PlayEvent>(), f.history)
+        }
+
+    @Test
+    fun ignoresUnattributedProgressAndRecordsTheOutgoingItemWhenTheQueueEmpties() =
+        runTest {
+            val f = historyFixture()
+            val item = historyItem("first")
+            f.events.emit(MaEvent.MediaItemPlayed(item.mediaItem?.uri, 35.0, false))
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(item)))
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(null)))
+            runCurrent()
+            assertEquals(emptyList<PlayEvent>(), f.history)
+
+            val unknown = item.copy(streamDetails = null)
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(unknown)))
+            f.events.emit(MaEvent.MediaItemPlayed(unknown.mediaItem?.uri, 35.0, false))
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(null)))
+            runCurrent()
+            assertEquals(emptyList<PlayEvent>(), f.history)
+
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(item)))
+            f.events.emit(MaEvent.MediaItemPlayed(item.mediaItem?.uri, 35.5, false))
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(null)))
+            runCurrent()
+            assertEquals(35_500L, f.history.single().listenedMs)
+        }
+
+    @Test
+    fun reconnectDoesNotRecordAnOccurrenceFromBeforeTheDrop() =
+        runTest {
+            val f = historyFixture()
+            val item = historyItem("first")
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(item)))
+            f.events.emit(MaEvent.MediaItemPlayed(item.mediaItem?.uri, 30.0, false))
+            runCurrent()
+            f.fake.disconnect()
+            runCurrent()
+            tick(1_010)
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(historyItem("second"))))
+            runCurrent()
+            assertEquals(emptyList<PlayEvent>(), f.history)
+        }
+
+    @Test
+    fun usesTheMirroredSongSnapshotForHistory() =
+        runTest {
+            val song =
+                Song(
+                    sourceId = 1,
+                    id = "song-first",
+                    albumId = "album-id",
+                    artistId = "artist-id",
+                    title = "Mirror title",
+                    album = "Mirror album",
+                    artist = "Mirror artist",
+                    duration = 180,
+                    track = null,
+                    disc = null,
+                    starred = null,
+                    libraryId = "folder",
+                )
+            val f = historyFixture(song)
+            val item = historyItem("first")
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(item)))
+            f.events.emit(MaEvent.MediaItemPlayed(item.mediaItem?.uri, 45.0, false))
+            f.events.emit(MaEvent.QueueUpdated(historyQueue(null)))
+            runCurrent()
+            assertEquals(
+                PlayEvent(
+                    sourceId = 1,
+                    songId = song.id,
+                    playedAt = 100,
+                    title = song.title,
+                    artist = song.artist,
+                    album = song.album,
+                    durationMs = 180_000,
+                    listenedMs = 45_000,
+                    libraryId = song.libraryId,
+                    artistId = song.artistId,
+                    albumId = song.albumId,
+                ),
+                f.history.single(),
+            )
+        }
+
+    private fun TestScope.historyFixture(song: Song? = null): Fixture {
+        val f = Fixture(this, song)
+        f.session.setSpeakerTarget("speaker")
+        tick(10)
+        return f
+    }
+
+    private fun historyQueue(item: MaQueueItem?) = MaPlayerQueue(queueId = "speaker", currentItem = item)
+
+    private fun historyItem(id: String) =
+        MaQueueItem(
+            queueItemId = id,
+            streamDetails = MaStreamDetails("opensubsonic", "song-$id"),
+            mediaItem =
+                MaMediaItem(
+                    uri = "library://track/$id",
+                    itemId = id,
+                    provider = "library",
+                    name = "Track $id",
+                    mediaType = "track",
+                    artistNames = listOf("Test artist"),
+                    durationSeconds = 120.0,
+                ),
+        )
+
     private fun groupingCommands(f: Fixture): List<String> =
         f.fake.commands
             .filter { it.startsWith("players/cmd/") || it.startsWith("player_queues/transfer ") }
@@ -564,12 +721,14 @@ class CastSessionTest {
 
     private class Fixture(
         scope: TestScope,
+        song: Song? = null,
     ) {
         val fake = FakeMusicAssistantApi(listOf(MaPlayer("speaker"), MaPlayer("leader")), validToken = TOKEN)
         val settings = MutableStateFlow(MusicAssistantSettings(enabled = true, url = URL, sourceId = 1, tokenCiphertext = TOKEN))
         val source = MutableStateFlow<Long?>(1)
         val offline = MutableStateFlow(false)
         val network = MutableSharedFlow<Boolean>(replay = 1).apply { tryEmit(true) }
+        val history = mutableListOf<PlayEvent>()
         val access = MusicAssistantConnectionAccess()
         val events = MutableSharedFlow<MaEvent>()
         var connects = 0
@@ -616,9 +775,20 @@ class CastSessionTest {
                 network,
                 { it.takeUnless { it == "unreadable" } },
                 scope.backgroundScope,
-                mapper = CastQueueMapper({ _, _ -> emptyList() }, { _, _ -> null }),
+                mapper =
+                    CastQueueMapper(
+                        {
+                            sourceId,
+                            ids,
+                            ->
+                            listOfNotNull(song?.takeIf { it.sourceId == sourceId && it.id in ids }?.let { AlbumSongItem(it, null) })
+                        },
+                        { _, _ -> null },
+                    ),
+                wallTimeMs = { 100_000 },
                 nowMs = { scope.testScheduler.currentTime },
                 access = access,
+                savePlay = { history += it },
             )
     }
 
