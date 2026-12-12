@@ -379,6 +379,12 @@ fun NowPlayingRoute(
                         ?.items ?: 0
                 ) > 0,
             preferredGroupLeader = castSession.preferredGroupLeader.collectAsStateWithLifecycle(initialValue = null).value,
+            groupChange =
+                castSession.groups.change
+                    .collectAsStateWithLifecycle()
+                    .value,
+            onSetGrouped = controller::setSpeakerGrouped,
+            onRecoverGroup = controller::recoverSpeakerGroup,
             onGroupTransfer = { speaker, moveMembers ->
                 controller.selectPlaybackTarget(speaker, moveGroupMembers = moveMembers)
                 showSpeakerPicker = false

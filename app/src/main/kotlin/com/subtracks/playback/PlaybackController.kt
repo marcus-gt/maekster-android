@@ -235,7 +235,7 @@ class PlaybackController(
         target: PlaybackTarget,
         moveGroupMembers: Boolean = false,
     ) {
-        if (target is PlaybackTarget.Speaker && !castEnabled.value) return
+        if (target is PlaybackTarget.Speaker && (!castEnabled.value || castSession?.groups?.change?.value != null)) return
         restoreSpeakerJob?.cancel()
         scope.launch {
             startLock.withLock {
@@ -248,6 +248,34 @@ class PlaybackController(
                     applyTarget(target)
                     castPreferences?.setMusicAssistantSpeaker((target as? PlaybackTarget.Speaker)?.playerId)
                 }
+            }
+        }
+    }
+
+    internal fun setSpeakerGrouped(
+        speakerId: String,
+        grouped: Boolean,
+    ) {
+        val selected = target.value as? PlaybackTarget.Speaker ?: return
+        val session = castSession ?: return
+        scope.launch {
+            try {
+                session.setGrouped(selected.playerId, speakerId, grouped) { id ->
+                    applyTarget(PlaybackTarget.Speaker(id))
+                    castPreferences?.setMusicAssistantSpeaker(id)
+                }
+            } catch (_: MusicAssistantException) {
+                showMessage(UiMessage(R.string.cast_group_failed))
+            }
+        }
+    }
+
+    internal fun recoverSpeakerGroup(speakerId: String) {
+        scope.launch {
+            try {
+                castSession?.recoverGroup(speakerId)
+            } catch (_: MusicAssistantException) {
+                showMessage(UiMessage(R.string.cast_group_failed))
             }
         }
     }

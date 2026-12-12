@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.withIndex
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 
 enum class CastConnectionState { Off, Connecting, Connected, Unreachable, NeedsToken }
 
@@ -63,6 +62,8 @@ class CastSession(
     )
 
     private val queueCommands = Mutex()
+    private val playerUpdates = MutableStateFlow<Map<String, GroupPlayerUpdate>>(emptyMap())
+    private var playerUpdateRevision = 0L
     private val foreground = MutableStateFlow(false)
     private val suspendedUntilForeground = MutableStateFlow(false)
     private val target = MutableStateFlow<String?>(null)
@@ -70,6 +71,7 @@ class CastSession(
     val connection = mutableConnection.asStateFlow()
     private val currentPlayers = MutableStateFlow<Map<String, MaPlayer>>(emptyMap())
     internal val playerSnapshot = currentPlayers.asStateFlow()
+    internal val groups = GroupCoordinator(playerUpdates)
     private val activeQueue = MutableStateFlow<MaPlayerQueue?>(null)
     val queue = activeQueue.asStateFlow()
     private val queueRoute = MutableStateFlow<QueueRoute?>(null)
@@ -246,48 +248,113 @@ class CastSession(
         moveMembers: Boolean,
         preferredLeader: String?,
         onMoved: suspend () -> Unit,
-    ) = commandQueue(fromPlayerId) { sourceId, snapshot ->
-        val source = currentPlayers.value[sourceId] ?: throw MusicAssistantException.Disconnected()
-        val destination = currentPlayers.value[toPlayerId]?.takeIf { it.available } ?: throw MusicAssistantException.Disconnected()
-        if (sourceId == toPlayerId || source.onOtherSource || (snapshot ?: queue(sourceId)).items == 0) {
-            onMoved()
-            return@commandQueue
-        }
-
-        val members = source.groupMembers - sourceId - toPlayerId
-        if (moveMembers && !destination.canTakeGroupMembers(members, preferredLeader)) {
-            throw MusicAssistantException.Protocol("Cannot move the source members to this speaker")
-        }
-
-        destination.syncedTo?.let { leader ->
-            setMembers(leader, remove = listOf(toPlayerId))
-            awaitGroupConfirmation(listOf(toPlayerId), leader = null)
-        }
-        transfer(sourceId, toPlayerId, autoPlay = true)
-        onMoved()
-
-        if (members.isNotEmpty()) {
-            setMembers(sourceId, remove = members)
-            awaitGroupConfirmation(members, leader = null)
-            if (moveMembers) {
-                setMembers(toPlayerId, add = members)
-                awaitGroupConfirmation(members, leader = toPlayerId)
+    ) = groups.run(toPlayerId) {
+        commandQueue(fromPlayerId) { sourceId, snapshot ->
+            val source = requireSpeaker(sourceId)
+            val destination = requireSpeaker(toPlayerId)
+            if (sourceId == toPlayerId || source.onOtherSource || (snapshot ?: queue(sourceId)).items == 0) {
+                onMoved()
+                return@commandQueue
             }
-        }
-    }
 
-    private suspend fun awaitGroupConfirmation(
-        members: List<String>,
-        leader: String?,
-    ) {
-        val confirmed =
-            withTimeoutOrNull(GROUP_CONFIRMATION_TIMEOUT_MS) {
-                currentPlayers.first { players ->
-                    members.all { id -> players[id]?.let { it.syncedTo == leader } == true }
+            val members = source.groupMembers - sourceId - toPlayerId
+            if (moveMembers && !destination.canTakeGroupMembers(members, preferredLeader)) {
+                throw MusicAssistantException.Protocol("Cannot move the source members to this speaker")
+            }
+
+            detachFollower(destination)
+            transfer(sourceId, toPlayerId, autoPlay = true)
+            onMoved()
+
+            if (members.isNotEmpty()) {
+                changeMembers(sourceId, remove = members)
+                if (moveMembers) {
+                    changeMembers(toPlayerId, add = members)
                 }
             }
-        if (confirmed == null) throw MusicAssistantException.Timeout("speaker group confirmation")
+        }
     }
+
+    internal suspend fun setGrouped(
+        targetId: String,
+        speakerId: String,
+        grouped: Boolean,
+        onTargetChanged: suspend (String) -> Unit,
+    ) = groups.run(speakerId) {
+        val preferred = preferredGroupLeader.first()
+        commandQueue(targetId) { leaderId, snapshot ->
+            val leader = requireSpeaker(leaderId)
+            val speaker = requireSpeaker(speakerId)
+            val members = leader.groupMembers - leaderId
+            if (grouped) {
+                if (speakerId == leaderId || speaker.syncedTo == leaderId) return@commandQueue
+                if (!speaker.canJoin(leader, preferred)) return@commandQueue
+                if (speakerId == preferred) {
+                    regroupUnderPreferred(leaderId, speaker, members, snapshot ?: queue(leaderId), onTargetChanged)
+                } else {
+                    detachFollower(speaker)
+                    changeMembers(leaderId, add = listOf(speakerId))
+                }
+            } else if (speakerId == leaderId && members.isNotEmpty()) {
+                val revision = playerUpdateRevision
+                ungroup(leaderId)
+                onTargetChanged(groups.awaitLeaderRemoval(leaderId, members, revision))
+            } else if (speaker.syncedTo == leaderId) {
+                changeMembers(leaderId, remove = listOf(speakerId))
+                if (targetId == speakerId) onTargetChanged(leaderId)
+            }
+        }
+    }
+
+    internal suspend fun recoverGroup(speakerId: String) =
+        groups.run(speakerId, recover = true) {
+            queueCommands.withLock {
+                if (connection.value != CastConnectionState.Connected) throw MusicAssistantException.Disconnected()
+                val snapshot = currentPlayers.value
+                val speaker = requireSpeaker(speakerId)
+                val detached =
+                    speaker.syncedTo == null && speaker.groupMembers.isEmpty() &&
+                        snapshot.values.none { speakerId in it.groupMembers }
+                val revision = playerUpdateRevision
+                api.ungroup(speakerId)
+                if (!detached) groups.awaitMembers(listOf(speakerId), leader = null, afterRevision = revision)
+            }
+        }
+
+    private suspend fun MusicAssistantApi.regroupUnderPreferred(
+        leaderId: String,
+        preferred: MaPlayer,
+        members: List<String>,
+        queue: MaPlayerQueue,
+        onTargetChanged: suspend (String) -> Unit,
+    ) {
+        detachFollower(preferred)
+        transfer(leaderId, preferred.playerId, autoPlay = queue.state == MaPlaybackState.Playing)
+        onTargetChanged(preferred.playerId)
+        if (members.isNotEmpty()) {
+            changeMembers(leaderId, remove = members)
+        }
+        changeMembers(preferred.playerId, add = members + leaderId)
+    }
+
+    private suspend fun MusicAssistantApi.detachFollower(speaker: MaPlayer) {
+        val leader = speaker.syncedTo ?: return
+        changeMembers(leader, remove = listOf(speaker.playerId))
+    }
+
+    private suspend fun MusicAssistantApi.changeMembers(
+        leader: String,
+        add: List<String> = emptyList(),
+        remove: List<String> = emptyList(),
+    ) {
+        val revision = playerUpdateRevision
+        setMembers(leader, add = add, remove = remove)
+        if (add.isNotEmpty()) groups.awaitMembers(add, leader, revision)
+        if (remove.isNotEmpty()) groups.awaitMembers(remove, leader = null, afterRevision = revision)
+    }
+
+    private fun requireSpeaker(id: String): MaPlayer =
+        currentPlayers.value[id]?.takeIf { it.available } ?: throw MusicAssistantException.Disconnected()
 
     internal data class PhoneQueue(
         val songIds: List<String>,
@@ -345,6 +412,7 @@ class CastSession(
             } finally {
                 api.disconnect()
                 currentPlayers.value = emptyMap()
+                playerUpdates.value = emptyMap()
                 clearQueue()
             }
             mutableConnection.value = CastConnectionState.Unreachable
@@ -396,11 +464,14 @@ class CastSession(
                         }
 
                         is MaEvent.PlayerUpdated -> {
-                            updatePlayer(event.player.playerId, event.player)
+                            val id = event.player.playerId
+                            updatePlayer(id, event.player)
+                            playerUpdates.value = playerUpdates.value + (id to GroupPlayerUpdate(++playerUpdateRevision, event.player))
                         }
 
                         is MaEvent.PlayerRemoved -> {
                             updatePlayer(event.playerId, null)
+                            playerUpdates.value = playerUpdates.value - event.playerId
                         }
 
                         is MaEvent.QueueUpdated -> {
@@ -478,7 +549,6 @@ class CastSession(
     ): Map<String, MaPlayer> = if (player == null) this - id else this + (id to player)
 
     private companion object {
-        const val GROUP_CONFIRMATION_TIMEOUT_MS = 10_000L
         const val INITIAL_BACKOFF_MS = 1_000L
         const val MAX_BACKOFF_MS = 30_000L
         const val PLAYER_UPDATE_DELAY_MS = 100L

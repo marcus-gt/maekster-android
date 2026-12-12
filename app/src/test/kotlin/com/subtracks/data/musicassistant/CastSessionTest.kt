@@ -423,6 +423,145 @@ class CastSessionTest {
         runCurrent()
     }
 
+    @Test
+    fun waitsForFollowerBeforeAcceptingLeaderRemovalAndFollowsTheQueue() =
+        runTest {
+            val f = startGrouping()
+            var nextTarget: String? = null
+            val follow: suspend (String) -> Unit = {
+                nextTarget = it
+                f.session.setSpeakerTarget(it)
+            }
+            launch { f.session.setGrouped("leader", "speaker", true, follow) }
+            runCurrent()
+            assertEquals(GroupChange("speaker"), f.session.groups.change.value)
+            f.session.setGrouped("leader", "leader", false, follow)
+            assertEquals(emptyList<String>(), f.fake.commands.filter { it.startsWith("players/cmd/ungroup") })
+            f.fake.settleGroupChanges()
+            runCurrent()
+            assertNull(f.session.groups.change.value)
+
+            launch { f.session.setGrouped("leader", "leader", false, follow) }
+            runCurrent()
+            assertNull(nextTarget)
+            assertEquals(GroupChange("leader"), f.session.groups.change.value)
+            f.fake.settleGroupChanges()
+            runCurrent()
+            assertEquals("speaker", nextTarget)
+            assertEquals(
+                1,
+                f.session.queue.value
+                    ?.items,
+            )
+        }
+
+    @Test
+    fun waitsForFollowerToLeaveBeforeCompleting() =
+        runTest {
+            val f = startGrouping()
+            f.fake.setMembers("leader", add = listOf("speaker"))
+            f.fake.settleGroupChanges()
+            runCurrent()
+
+            launch { f.session.setGrouped("leader", "speaker", false) { error("Leader stays selected") } }
+            runCurrent()
+            assertEquals(GroupChange("speaker"), f.session.groups.change.value)
+            f.fake.settleGroupChanges()
+            runCurrent()
+            assertNull(f.session.groups.change.value)
+            assertNull(
+                f.session.playerSnapshot.value["speaker"]
+                    ?.syncedTo,
+            )
+        }
+
+    @Test
+    fun movesQueueToPreferredLeaderBeforeDetachingAndRegroupingFollowers() =
+        runTest {
+            val f = startGrouping()
+            f.settings.value = f.settings.value.copy(preferredGroupLeader = "preferred")
+            f.fake.addPlayer(MaPlayer("preferred", canGroupWith = listOf("leader", "speaker")))
+            f.fake.setMembers("leader", add = listOf("speaker"))
+            f.fake.settleGroupChanges()
+            runCurrent()
+            f.fake.commands.clear()
+
+            launch {
+                f.session.setGrouped("leader", "preferred", true, f.session::setSpeakerTarget)
+            }
+            runCurrent()
+            assertEquals(listOf("player_queues/transfer", "players/cmd/set_members"), groupingCommands(f))
+            assertEquals(
+                "preferred",
+                f.session.queue.value
+                    ?.queueId,
+            )
+            assertEquals(
+                1,
+                f.session.queue.value
+                    ?.items,
+            )
+            f.fake.settleGroupChanges()
+            runCurrent()
+            assertEquals(listOf("player_queues/transfer", "players/cmd/set_members", "players/cmd/set_members"), groupingCommands(f))
+            assertEquals(GroupChange("preferred"), f.session.groups.change.value)
+            f.fake.updatePlayer("speaker") { it.copy(syncedTo = "preferred") }
+            runCurrent()
+            assertEquals(GroupChange("preferred"), f.session.groups.change.value)
+            f.fake.settleGroupChanges()
+            runCurrent()
+            assertNull(f.session.groups.change.value)
+            assertEquals(
+                "preferred",
+                f.session.playerSnapshot.value["speaker"]
+                    ?.syncedTo,
+            )
+            assertEquals(
+                "preferred",
+                f.session.playerSnapshot.value["leader"]
+                    ?.syncedTo,
+            )
+        }
+
+    @Test
+    fun timeoutBlocksNewChangesAndRecoveryWaitsForConfirmedUngroup() =
+        runTest {
+            val f = startGrouping()
+            launch { f.session.setGrouped("leader", "speaker", true) {} }
+            runCurrent()
+            tick(10_000)
+            assertEquals(GroupChange("speaker", recovery = true), f.session.groups.change.value)
+            f.session.setGrouped("leader", "leader", false) {}
+            assertEquals(listOf("players/cmd/set_members"), groupingCommands(f))
+
+            launch { f.session.recoverGroup("speaker") }
+            runCurrent()
+            assertEquals(GroupChange("speaker"), f.session.groups.change.value)
+            assertEquals(listOf("players/cmd/set_members", "players/cmd/ungroup"), groupingCommands(f))
+            f.fake.settleGroupChanges()
+            runCurrent()
+            assertNull(f.session.groups.change.value)
+            assertNull(
+                f.session.playerSnapshot.value["speaker"]
+                    ?.syncedTo,
+            )
+        }
+
+    private suspend fun TestScope.startGrouping(): Fixture {
+        val f = Fixture(this)
+        f.fake.updatePlayer("leader") { it.copy(canGroupWith = listOf("speaker", "preferred")) }
+        f.session.setSpeakerTarget("leader")
+        tick(10)
+        f.fake.playMedia("leader", listOf("opensubsonic://track/example"), MaQueueOption.Replace, null, null)
+        runCurrent()
+        return f
+    }
+
+    private fun groupingCommands(f: Fixture): List<String> =
+        f.fake.commands
+            .filter { it.startsWith("players/cmd/") || it.startsWith("player_queues/transfer ") }
+            .map { it.substringBefore(' ') }
+
     private class Fixture(
         scope: TestScope,
     ) {

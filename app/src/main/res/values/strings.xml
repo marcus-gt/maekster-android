@@ -953,6 +953,12 @@
     <string name="cast_play_failed">Music Assistant couldn’t play on the speaker.</string>
     <string name="cast_play_on_phone">Play on this phone</string>
     <string name="cast_stop_casting">Stop casting</string>
+    <string name="cast_play_together">Play together</string>
+    <string name="cast_remove_group_leader">Remove %1$s from group</string>
+    <string name="cast_group_timeout">Music Assistant couldn’t confirm the speaker group.</string>
+    <string name="cast_group_recover">Ungroup %1$s</string>
+    <string name="cast_group_updating">Updating %1$s</string>
+    <string name="cast_group_failed">Music Assistant couldn’t change the speaker group.</string>
     <string name="cast_group_volume">Group volume</string>
     <string name="cast_speaker_volume">%1$s volume</string>
     <string name="cast_speaker_muted">Mute %1$s</string>

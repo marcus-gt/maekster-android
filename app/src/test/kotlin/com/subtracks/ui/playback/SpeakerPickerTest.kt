@@ -1,6 +1,7 @@
 package com.subtracks.ui.playback
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.isRoot
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.subtracks.data.musicassistant.GroupChange
 import com.subtracks.data.musicassistant.MaCurrentMedia
 import com.subtracks.data.musicassistant.MaPlaybackState
 import com.subtracks.data.musicassistant.MaPlayer
@@ -60,6 +62,48 @@ class SpeakerPickerTest {
             val studio = PlaybackTarget.Speaker("studio")
             assertEquals(listOf(studio to true, studio to false), moves)
         }
+    }
+
+    @Test
+    fun groupsFromTheSheetAndOffersRecoveryAfterConfirmationTimesOut() {
+        val change = mutableStateOf<GroupChange?>(null)
+        val actions = mutableListOf<String>()
+        compose.setContent {
+            MaeksterTheme {
+                SpeakerPicker(
+                    phoneOutput = null,
+                    openSystemOutput = null,
+                    players = listOf(MaPlayer("desk", "Desk", canGroupWith = listOf("shelf")), MaPlayer("shelf", "Shelf")),
+                    target = PlaybackTarget.Speaker("desk"),
+                    onSelect = {},
+                    onDismiss = {},
+                    groupChange = change.value,
+                    onSetGrouped = { speaker, grouped ->
+                        actions += "$speaker:$grouped"
+                        change.value = GroupChange(speaker)
+                    },
+                    onRecoverGroup = { actions += it },
+                )
+            }
+        }
+
+        compose.onNodeWithText("Play together").assertIsDisplayed()
+        compose
+            .onAllNodes(
+                androidx.compose.ui.test
+                    .hasText("Shelf"),
+            )[0]
+            .performClick()
+        compose
+            .onAllNodes(
+                androidx.compose.ui.test
+                    .hasText("Shelf"),
+            )[0]
+            .assertIsNotEnabled()
+        compose.onNodeWithText("Updating Shelf").assertIsDisplayed()
+        compose.runOnIdle { change.value = GroupChange("shelf", recovery = true) }
+        compose.onNodeWithText("Ungroup Shelf").performClick()
+        compose.runOnIdle { assertEquals(listOf("shelf:true", "shelf"), actions) }
     }
 
     @Test
