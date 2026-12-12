@@ -26,6 +26,11 @@ import com.subtracks.data.model.QueueKind
 import com.subtracks.data.model.Song
 import com.subtracks.data.model.SongDownload
 import com.subtracks.data.model.Source
+import com.subtracks.data.musicassistant.CastQueueMapper
+import com.subtracks.data.musicassistant.CastSession
+import com.subtracks.data.musicassistant.FakeMusicAssistantApi
+import com.subtracks.data.musicassistant.MaPlayer
+import com.subtracks.data.musicassistant.MaQueueOption
 import com.subtracks.data.net.NetworkMode
 import com.subtracks.data.prefs.SongSort
 import com.subtracks.data.prefs.StarredFilter
@@ -147,6 +152,83 @@ class PlaybackControllerTest {
         cancelAndJoinBlocking(controllerScope, repoScope, *extraScopes.toTypedArray())
         db.close()
         dispatcher.close()
+    }
+
+    private fun castController(fake: FakeMusicAssistantApi): PlaybackController {
+        val scope = CoroutineScope(SupervisorJob() + dispatcher).also { extraScopes += it }
+        val session =
+            CastSession(
+                api = fake,
+                settings = prefs.musicAssistant(),
+                activeSourceId = sources.activeSourceId(),
+                offline = sources.offline,
+                networkAvailable = networkAvailable,
+                decryptToken = { it },
+                scope = scope,
+                mapper = CastQueueMapper({ _, _ -> emptyList() }, { _, _ -> null }),
+                nowMs = { System.nanoTime() / 1_000_000 },
+            )
+        return PlaybackController(
+            sources,
+            queues,
+            connection,
+            downloads,
+            scope = scope,
+            castSession = session,
+            castPreferences = prefs,
+        ).also { session.setForeground(true) }
+    }
+
+    @Test
+    fun selectingAnIdleSpeakerOnlySelectsItAndEmptyQueueDoesNotRestore() {
+        seedAlbum(20, sourceId = 1)
+        runBlocking {
+            prefs.setMusicAssistantEnabled(true)
+            prefs.setMusicAssistantAccount("wss://example.test/ws", 1, null, "fake-token")
+        }
+        val fake = FakeMusicAssistantApi(listOf(MaPlayer("speaker", "Desk")), validToken = "fake-token")
+        val casting = castController(fake)
+        await {
+            casting.castEnabled.value && casting.castSession
+                ?.players
+                ?.value
+                ?.isNotEmpty() == true
+        }
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+        await { casting.state.value.speakerName == "Desk" && casting.castSession?.queue?.value != null }
+        assertNull(casting.state.value.item)
+        assertEquals(listOf("players/all", "player_queues/get speaker"), fake.commands)
+        assertEquals("speaker", runBlocking { prefs.musicAssistantSpeaker().first() })
+
+        cancelAndJoinBlocking(extraScopes.last())
+        val restored = castController(fake)
+        await { runBlocking { prefs.musicAssistantSpeaker().first() } == null }
+        assertEquals(PlaybackTarget.Phone, restored.target.value)
+    }
+
+    @Test
+    fun restoresNonEmptySpeakerQueueAndUsesItsTrackAndPosition() {
+        seedAlbum(20, sourceId = 1)
+        val fake = FakeMusicAssistantApi(listOf(MaPlayer("speaker", "Desk")), validToken = "fake-token")
+        runBlocking {
+            fake.connect("wss://example.test/ws", "fake-token")
+            fake.playMedia("speaker", listOf("opensubsonic://track/remote-track"), MaQueueOption.Replace, null, null)
+            fake.disconnect()
+            prefs.setMusicAssistantEnabled(true)
+            prefs.setMusicAssistantAccount("wss://example.test/ws", 1, null, "fake-token")
+            prefs.setMusicAssistantSpeaker("speaker")
+        }
+
+        val casting = castController(fake)
+        await {
+            casting.state.value.item
+                ?.id == "remote-track"
+        }
+        await { casting.positionMs.value > 0 }
+        assertEquals(PlaybackTarget.Speaker("speaker"), casting.target.value)
+        assertEquals("Desk", casting.state.value.speakerName)
+        assertTrue(casting.state.value.isPlaying)
+        assertEquals(0, handle.itemCount)
     }
 
     @Test

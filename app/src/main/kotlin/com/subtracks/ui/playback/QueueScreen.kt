@@ -53,9 +53,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.paging.compose.itemKey
 import com.subtracks.R
 import com.subtracks.data.model.CoverArtRef
 import com.subtracks.data.model.SongItem
+import com.subtracks.data.musicassistant.CastSession
 import com.subtracks.data.repo.DownloadRepository
 import com.subtracks.data.repo.QUEUE_CHUNK
 import com.subtracks.data.repo.QueueRepository
@@ -302,6 +305,12 @@ fun QueueRoute(
     sourceRepository: SourceRepository = koinInject(),
 ) {
     val playback by controller.state.collectAsStateWithLifecycle()
+    val castSession = controller.castSession
+    val speaker = playback.speakerName
+    if (speaker != null && castSession != null) {
+        CastQueueScreen(castSession, speaker, playback.position, onBack, modifier)
+        return
+    }
     val titleResources = LocalResources.current
     val queueContext = playback.context
     // The item's album keeps the header stable while the async name lookup runs, so it does not
@@ -349,6 +358,54 @@ fun QueueRoute(
         modifier = modifier,
     )
     if (savingQueue) SaveQueueRoute(key = saveOpening, onDismiss = { savingQueue = false })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CastQueueScreen(
+    session: CastSession,
+    speaker: String,
+    position: Long?,
+    onBack: () -> Unit,
+    modifier: Modifier,
+) {
+    val queue = session.queueItems.collectAsLazyPagingItems()
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.cast_playing_on, speaker)) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.navigation_back))
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+            if (queue.itemCount == 0 && queue.loadState.refresh is androidx.paging.LoadState.NotLoading) {
+                item { Text(stringResource(R.string.cast_speaker_queue_empty), Modifier.padding(16.dp)) }
+            }
+            items(queue.itemCount, key = queue.itemKey { it.queueItemId }) { index ->
+                val item = queue[index] ?: return@items
+                androidx.compose.material3.ListItem(
+                    headlineContent = {
+                        val color =
+                            if (position ==
+                                index.toLong()
+                            ) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        Text(item.title, color = color)
+                    },
+                    supportingContent = { Text(item.artists.joinToString(", ")) },
+                )
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

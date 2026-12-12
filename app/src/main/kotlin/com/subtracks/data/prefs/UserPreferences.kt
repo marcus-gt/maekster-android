@@ -301,6 +301,14 @@ class UserPreferences(
 
     private val scrobblingKey = booleanPreferencesKey("scrobbling")
 
+    fun musicAssistantSpeaker(): Flow<String?> = store.data.map { it[maSpeakerKey] }.distinctUntilChanged()
+
+    suspend fun setMusicAssistantSpeaker(playerId: String?) {
+        store.edit {
+            if (playerId == null) it.remove(maSpeakerKey) else it[maSpeakerKey] = playerId
+        }
+    }
+
     fun musicAssistant(): Flow<MusicAssistantSettings> =
         store.data
             .map { prefs ->
@@ -315,7 +323,10 @@ class UserPreferences(
             }.distinctUntilChanged()
 
     suspend fun setMusicAssistantEnabled(enabled: Boolean) {
-        store.edit { it[maEnabledKey] = enabled }
+        store.edit {
+            it[maEnabledKey] = enabled
+            if (!enabled) it.remove(maSpeakerKey)
+        }
     }
 
     suspend fun setMusicAssistantAccount(
@@ -327,7 +338,10 @@ class UserPreferences(
         var saved = false
         store.edit { prefs ->
             if (prefs[maEnabledKey] == true) {
-                if (prefs[maUrlKey] != url || prefs[maSourceKey] != sourceId) prefs.remove(maLeaderKey)
+                if (prefs[maUrlKey] != url || prefs[maSourceKey] != sourceId) {
+                    prefs.remove(maLeaderKey)
+                    prefs.remove(maSpeakerKey)
+                }
                 prefs[maUrlKey] = url
                 prefs[maSourceKey] = sourceId
                 if (username == null) prefs.remove(maUserKey) else prefs[maUserKey] = username
@@ -357,6 +371,7 @@ class UserPreferences(
             prefs.remove(maSourceKey)
             prefs.remove(maUserKey)
             prefs.remove(maLeaderKey)
+            prefs.remove(maSpeakerKey)
             prefs.remove(maTokenKey)
         }
     }
@@ -366,6 +381,7 @@ class UserPreferences(
     private val maSourceKey = longPreferencesKey("music_assistant_source")
     private val maUserKey = stringPreferencesKey("music_assistant_username")
     private val maLeaderKey = stringPreferencesKey("music_assistant_preferred_leader")
+    private val maSpeakerKey = stringPreferencesKey("ma_selected_speaker")
     private val maTokenKey = stringPreferencesKey("music_assistant_token")
 
     fun listenBrainz(): Flow<ListenBrainzSettings> =

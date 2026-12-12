@@ -64,6 +64,7 @@ class CastSession(
     private val mutableConnection = MutableStateFlow(CastConnectionState.Off)
     val connection = mutableConnection.asStateFlow()
     private val currentPlayers = MutableStateFlow<Map<String, MaPlayer>>(emptyMap())
+    internal val playerSnapshot = currentPlayers.asStateFlow()
     private val activeQueue = MutableStateFlow<MaPlayerQueue?>(null)
     val queue = activeQueue.asStateFlow()
     private val queueRoute = MutableStateFlow<QueueRoute?>(null)

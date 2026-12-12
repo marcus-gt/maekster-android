@@ -932,4 +932,15 @@
     <string name="music_assistant_saved_user">Connected as %1$s</string>
     <string name="music_assistant_unknown">Unknown</string>
     <string name="music_assistant_schema_note">Server schema %1$s differs from the expected schema %2$d.</string>
+    <string name="cast_play_on">Play on</string>
+    <string name="cast_this_phone">This phone</string>
+    <string name="cast_phone_speaker">Phone speaker</string>
+    <string name="cast_playing_on">Playing on %1$s</string>
+    <string name="cast_speaker_playing">Playing</string>
+    <string name="cast_speaker_playing_title">Playing · %1$s</string>
+    <string name="cast_speaker_paused">Paused</string>
+    <string name="cast_speaker_idle">Idle</string>
+    <string name="cast_speaker_input_in_use">%1$s in use</string>
+    <string name="cast_speaker_unavailable">Unavailable</string>
+    <string name="cast_speaker_queue_empty">The speaker queue is empty.</string>
 </resources>

@@ -226,7 +226,7 @@ fun NowPlayingRoute(
     LaunchedEffect(showLyrics) { lyricsViewModel.setPaneOpen(showLyrics) }
     val keepScreenOn by remember { userPreferences.keepScreenOn() }.collectAsStateWithLifecycle(initialValue = false)
     val positionMs by controller.positionMs.collectAsStateWithLifecycle()
-    val sourceId = state.context?.sourceId
+    val sourceId = state.item?.sourceId ?: state.context?.sourceId
     val songId = state.item?.id
     val downloads by downloadRepository.states().collectAsStateWithLifecycle()
     val download = songId?.let { downloads[it] }
@@ -241,7 +241,16 @@ fun NowPlayingRoute(
         }
     val context = LocalPlatformContext.current
     val activityContext = LocalContext.current
-    val audioOutput = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) rememberMediaAudioOutput() else null
+    val audioOutput = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) rememberMediaAudioOutput() else null
+    val castEnabled by controller.castEnabled.collectAsStateWithLifecycle()
+    var showSpeakerPicker by remember { mutableStateOf(false) }
+    val openSystemOutput: (() -> Unit)? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            { MediaRouter2.getInstance(activityContext).showSystemOutputSwitcher() }
+        } else {
+            null
+        }
+    val outputName = audioOutput?.productName?.toString()?.takeIf { it.isNotBlank() }
     val actions =
         ItemActions(
             download = { track -> scope.launch { downloadRepository.download(track.sourceId, track.id) } },
@@ -286,6 +295,7 @@ fun NowPlayingRoute(
         withContext(Dispatchers.IO) { thumbnails.forEach { prefetchArtworkRatio(context, it) } }
         next?.thumbnailRef?.let { ArtworkSeedCache.prefetch(context, it) }
     }
+    val artwork = rememberArtworkColors(thumbnail ?: art, fallbackName = state.item?.title)
     NowPlayingScreen(
         state = state,
         positionMs = positionMs,
@@ -295,7 +305,7 @@ fun NowPlayingRoute(
         previousArt = adjacent.previous,
         nextArt = adjacent.next,
         onSkipPrevious = controller::previousTrack,
-        artwork = rememberArtworkColors(thumbnail ?: art, fallbackName = state.item?.title),
+        artwork = artwork,
         onBack = onBack,
         onQueue = onQueue,
         onPlayPause = controller::togglePlayPause,
@@ -325,15 +335,33 @@ fun NowPlayingRoute(
         onShowLyrics = onShowLyrics,
         onRetryLyrics = lyricsViewModel::retry,
         onSelectLyricsLanguage = lyricsViewModel::selectLanguage,
-        audioOutputName = audioOutput?.productName?.toString()?.takeIf { it.isNotBlank() },
-        audioOutputType = audioOutput?.type,
+        audioOutputName = if (castEnabled) state.speakerName else outputName,
+        audioOutputType = if (castEnabled) null else audioOutput?.type,
         onOpenOutputSwitcher =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                { MediaRouter2.getInstance(activityContext).showSystemOutputSwitcher() }
+            if (castEnabled) {
+                { showSpeakerPicker = true }
             } else {
-                null
+                openSystemOutput
             },
     )
+
+    val castSession = controller.castSession
+    if (showSpeakerPicker && castEnabled && castSession != null) {
+        val players by castSession.players.collectAsStateWithLifecycle()
+        val target by controller.target.collectAsStateWithLifecycle()
+        SpeakerPicker(
+            phoneOutput = outputName,
+            openSystemOutput = openSystemOutput,
+            players = players,
+            target = target,
+            colors = artwork?.scheme ?: MaterialTheme.colorScheme,
+            onSelect = {
+                controller.selectPlaybackTarget(it)
+                showSpeakerPicker = false
+            },
+            onDismiss = { showSpeakerPicker = false },
+        )
+    }
 
     if (showArtistChooser) {
         ArtistChooserSheet(
@@ -482,7 +510,7 @@ fun NowPlayingScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = title,
+                                        text = state.speakerName?.let { stringResource(R.string.cast_playing_on, it) } ?: title,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )

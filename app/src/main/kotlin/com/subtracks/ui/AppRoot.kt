@@ -423,7 +423,7 @@ private fun MainNavigation() {
     }
 
     val focusManager = LocalFocusManager.current
-    val playerVisible = playback.item != null
+    val playerVisible = playback.item != null || playback.speakerName != null
     LaunchedEffect(playerVisible) {
         if (!playerVisible) {
             settleJob?.cancel()

@@ -59,6 +59,13 @@ class NowPlayingWidgetUpdaterTest {
         ).also { it.start() }
 
     @Test
+    fun idleSpeakerShowsItsNameInsteadOfTheSavedPhoneTrack() {
+        val content = NowPlayingWidgetContent.live(PlaybackState(speakerName = "Desk"))
+        assertEquals("Desk", content?.title)
+        assertEquals(false, content?.isPlaying)
+    }
+
+    @Test
     fun eachWidgetsChosenRowReachesTheRenderer() =
         runTest(UnconfinedTestDispatcher()) {
             val rows = MutableStateFlow(NowPlayingRows())

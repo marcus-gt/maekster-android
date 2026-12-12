@@ -247,6 +247,8 @@ fun appModule(
             networkAvailable = networkAvailable(context.applicationContext),
             networkAvailableNow = { isNetworkAvailable(context.applicationContext) },
             autoplayPreference = preferences.autoplaySimilar(),
+            castSession = get(),
+            castPreferences = preferences,
             autoplayFactory = { enabled ->
                 com.subtracks.playback.AutoplayRefill
                     .of(queues, dao, mix, enabled, sources::activeSourceIdOnce)
@@ -293,7 +295,9 @@ fun appModule(
             recordPlay = get<LibraryRepository>()::bumpPlayCounts,
             listens = get<ListenBrainzRepository>(),
         ).also {
-            it.attach(playback.state, playback.positionMs)
+            it.attach(playback.state, playback.positionMs) {
+                playback.target.value is com.subtracks.playback.PlaybackTarget.Speaker
+            }
         }
     }
     single { NowPlayingLauncher() }
