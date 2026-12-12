@@ -28,12 +28,16 @@ private const val ARTWORK_SIZE = 512
 object CoverArtArtwork {
     const val SCHEME = "subtracks-cover"
 
-    fun uri(coverArtId: String): Uri =
+    fun uri(
+        coverArtId: String,
+        sourceId: Long? = null,
+    ): Uri =
         Uri
             .Builder()
             .scheme(SCHEME)
             .authority("cover")
             .appendPath(coverArtId)
+            .apply { sourceId?.let { appendQueryParameter("source", it.toString()) } }
             .build()
 
     fun coverArtId(uri: Uri): String? = if (uri.scheme == SCHEME) uri.lastPathSegment?.takeIf { it.isNotEmpty() } else null
@@ -57,9 +61,15 @@ class CoverArtBitmapLoader(
         val coverArtId =
             CoverArtArtwork.coverArtId(uri)
                 ?: return Futures.immediateFailedFuture(IllegalArgumentException("Unsupported artwork URI: $uri"))
+        val source = uri.getQueryParameter("source")?.toLongOrNull()
         val ref =
-            sourceRepository.coverArt(coverArtId, thumbnail = true)
-                ?: return Futures.immediateFailedFuture(IllegalStateException("No active source for artwork"))
+            (
+                if (source == null) {
+                    sourceRepository.coverArt(coverArtId, thumbnail = true)
+                } else {
+                    sourceRepository.coverArtForSource(source, coverArtId, thumbnail = true)
+                }
+            ) ?: return Futures.immediateFailedFuture(IllegalStateException("No source for artwork"))
         val future = SettableFuture.create<Bitmap>()
         val request =
             ImageRequest

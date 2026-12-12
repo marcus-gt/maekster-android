@@ -99,7 +99,57 @@ class CastSession(
             }
         }
 
-    fun positionMs(): Long = clock.value?.positionAt(nowMs()) ?: 0
+    internal data class SessionNeighbours(
+        val currentId: String,
+        val previous: CastQueueItem?,
+        val next: CastQueueItem?,
+    )
+
+    private data class SessionWindow(
+        val route: QueueRoute,
+        val currentId: String,
+        val index: Int?,
+        val next: MaQueueItem?,
+        val wraps: Boolean,
+    )
+
+    internal fun sessionNeighbours(): Flow<SessionNeighbours?> =
+        combine(queueRoute, queue) { route, queue ->
+            val current = queue?.currentItem
+            if (route != null && queue?.queueId == route.queueId && current != null) {
+                SessionWindow(route, current.queueItemId, queue.currentIndex, queue.nextItem, queue.repeatMode == MaRepeatMode.All)
+            } else {
+                null
+            }
+        }.distinctUntilChanged().transformLatest { window ->
+            emit(null)
+            if (window == null) return@transformLatest
+            val (route, currentId, index, nextItem, wraps) = window
+            val next =
+                (nextItem ?: if (wraps) sessionNeighbour(route.queueId, 0) else null)
+                    ?.takeUnless { it.queueItemId == currentId }
+            val previous =
+                index
+                    ?.takeIf { it > 0 }
+                    ?.let { sessionNeighbour(route.queueId, it - 1) }
+                    ?.takeUnless { it.queueItemId == currentId || it.queueItemId == next?.queueItemId }
+            val mapped = mapper.map(route.sourceId, listOfNotNull(previous, next)).associateBy { it.queueItemId }
+            emit(SessionNeighbours(currentId, mapped[previous?.queueItemId], mapped[next?.queueItemId]))
+        }
+
+    private suspend fun sessionNeighbour(
+        queueId: String,
+        index: Int,
+    ): MaQueueItem? =
+        try {
+            api.queueItems(queueId, 1, index).singleOrNull()
+        } catch (_: MusicAssistantException) {
+            null
+        }
+
+    fun positionMs(): Long = positionMs(clock.value)
+
+    internal fun positionMs(snapshot: CastClock?): Long = snapshot?.positionAt(nowMs()) ?: 0
 
     fun artwork(item: CastQueueItem): CoverArtRef? = mapper.artwork(item)
 

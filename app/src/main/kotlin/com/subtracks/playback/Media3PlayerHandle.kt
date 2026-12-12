@@ -10,7 +10,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.session.MediaController
 import com.subtracks.R
 import com.subtracks.UiMessage
 import com.subtracks.data.model.ArtistRef
@@ -22,7 +21,7 @@ import com.subtracks.data.repo.SourceRepository
 import com.subtracks.log.Log
 
 class Media3PlayerHandle(
-    private val controller: MediaController,
+    private val controller: Player,
     private val sourceRepository: SourceRepository,
     private val downloads: DownloadRepository,
 ) : PlayerHandle {

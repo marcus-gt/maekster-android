@@ -20,6 +20,8 @@ class MediaSessionConnection(
     private val sourceRepository: SourceRepository,
     private val downloads: DownloadRepository,
 ) : PlayerConnection {
+    private var binding: MediaController? = null
+
     override fun connect(
         onConnected: (PlayerHandle) -> Unit,
         onDisconnected: () -> Unit,
@@ -30,13 +32,25 @@ class MediaSessionConnection(
                 .Builder(context, token)
                 .setListener(
                     object : MediaController.Listener {
-                        override fun onDisconnected(controller: MediaController) = onDisconnected()
+                        override fun onDisconnected(controller: MediaController) {
+                            if (binding !== controller) return
+                            binding = null
+                            onDisconnected()
+                        }
                     },
                 ).buildAsync()
         future.addListener(
             {
                 val controller = runCatching { future.get() }.getOrNull()
-                if (controller == null) onDisconnected() else onConnected(Media3PlayerHandle(controller, sourceRepository, downloads))
+                // The controller keeps the service bound while the local queue uses the phone player directly.
+                val player = PlaybackService.phonePlayer
+                if (controller?.isConnected != true || player == null) {
+                    controller?.release()
+                    onDisconnected()
+                } else {
+                    binding = controller
+                    onConnected(Media3PlayerHandle(player, sourceRepository, downloads))
+                }
             },
             Executor { it.run() },
         )
