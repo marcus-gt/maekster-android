@@ -733,6 +733,15 @@ class QueueRepository(
         )
     }
 
+    internal suspend fun resolveEntries(entries: List<QueueEntry>): QueueSnapshot =
+        db.useReaderConnection { transactor ->
+            transactor.deferredTransaction {
+                val version = queueVersion.get()
+                val resolved = entries.map { ResolvedQueueEntry(it, lengthOf(it, version)) }
+                QueueSnapshot(resolved, version = version, orders = orderCache.toMap())
+            }
+        }
+
     suspend fun modes(): QueueModes {
         val row = dao.cursor() ?: return QueueModes(shuffle = false, repeat = 0)
         return QueueModes(row.shuffleEnabled, row.repeatMode)

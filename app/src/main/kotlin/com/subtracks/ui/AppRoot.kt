@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -471,7 +472,16 @@ private fun MainNavigation() {
     val snackbarHostState = remember { SnackbarHostState() }
     val resources = LocalResources.current
     LaunchedEffect(uiMessages) {
-        uiMessages.messages.collect { message -> snackbarHostState.showSnackbar(message.resolve(resources)) }
+        uiMessages.messages.collect { message ->
+            val action = message.actionLabel.takeIf { it != 0 }?.let(resources::getString)
+            val result =
+                snackbarHostState.showSnackbar(
+                    message.resolve(resources),
+                    actionLabel = action,
+                    withDismissAction = action != null,
+                )
+            if (result == SnackbarResult.ActionPerformed) message.onAction?.invoke()
+        }
     }
 
     val artwork =

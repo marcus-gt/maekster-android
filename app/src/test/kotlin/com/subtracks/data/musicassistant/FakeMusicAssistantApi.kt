@@ -174,6 +174,7 @@ class FakeMusicAssistantApi(
         if (start) {
             queue.elapsed = 0.0
             queue.state = MaPlaybackState.Playing
+            updatePlayer(queueId) { it.copy(activeSource = queueId) }
         }
         if (shuffle != null) queue.shuffle = shuffle
         queueChanged(queueId, itemsChanged = true)

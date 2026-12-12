@@ -11,6 +11,8 @@ data class UiMessage(
     val args: List<Any> = emptyList(),
     @param:PluralsRes val pluralsId: Int = 0,
     val quantity: Int = 0,
+    @param:StringRes val actionLabel: Int = 0,
+    val onAction: (() -> Unit)? = null,
 ) {
     fun resolve(resources: Resources): String =
         if (pluralsId != 0) {

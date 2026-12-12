@@ -1039,7 +1039,7 @@ off by default behind a settings switch. Branch `feature/casting` (created 11 De
 | CAST-04 | [Map MA's queue to library items and keep the position](https://github.com/marcus-gt/maekster-android/issues/95) | CAST-03 | Complete |
 | CAST-05 | ["Play on" sheet and the playback target](https://github.com/marcus-gt/maekster-android/issues/96) (scrobbling silenced while casting) | CAST-04 | Complete |
 | CAST-06 | [Transport while casting](https://github.com/marcus-gt/maekster-android/issues/97) | CAST-05 | Complete |
-| CAST-07 | [Play and enqueue while casting](https://github.com/marcus-gt/maekster-android/issues/98) | CAST-06 | Not started |
+| CAST-07 | [Play and enqueue while casting](https://github.com/marcus-gt/maekster-android/issues/98) | CAST-06 | Complete |
 | CAST-08 | [Switch back to this phone](https://github.com/marcus-gt/maekster-android/issues/99) | CAST-07 | Not started |
 | CAST-09 | [Speaker and group volume](https://github.com/marcus-gt/maekster-android/issues/113) | CAST-05 | Not started |
 | CAST-10 | [Media session, notification and volume keys while casting](https://github.com/marcus-gt/maekster-android/issues/115) | CAST-08, CAST-09 | Not started |

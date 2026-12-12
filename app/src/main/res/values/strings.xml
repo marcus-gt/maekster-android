@@ -944,4 +944,6 @@
     <string name="cast_speaker_unavailable">Unavailable</string>
     <string name="cast_speaker_queue_empty">The speaker queue is empty.</string>
     <string name="cast_transport_failed">Music Assistant couldn’t control the speaker.</string>
+    <string name="cast_play_failed">Music Assistant couldn’t play on the speaker.</string>
+    <string name="cast_play_on_phone">Play on this phone</string>
 </resources>
