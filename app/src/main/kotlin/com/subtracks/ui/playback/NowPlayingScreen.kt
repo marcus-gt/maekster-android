@@ -89,6 +89,8 @@ import coil3.compose.LocalPlatformContext
 import com.subtracks.R
 import com.subtracks.data.model.CoverArtRef
 import com.subtracks.data.model.Song
+import com.subtracks.data.musicassistant.CAST_UI_TRANSITION_MS
+import com.subtracks.data.musicassistant.CastConnectionState
 import com.subtracks.data.prefs.UserPreferences
 import com.subtracks.data.repo.DownloadRepository
 import com.subtracks.data.repo.LibraryRepository
@@ -114,8 +116,12 @@ import com.subtracks.ui.theme.HeroGradient
 import com.subtracks.ui.theme.WhiteStatusBarIcons
 import com.subtracks.ui.theme.rememberArtworkColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
@@ -150,6 +156,19 @@ private data class AdjacentArt(
     val previous: NowPlayingArt? = null,
     val next: NowPlayingArt? = null,
 )
+
+@OptIn(FlowPreview::class)
+internal fun nowPlayingPresentation(
+    playback: Flow<PlaybackState>,
+    position: Flow<Long>,
+): Flow<Pair<PlaybackState, Long>> =
+    combine(playback, position, ::Pair).debounce { (state, _) ->
+        if (state.speakerName != null && state.item == null) CAST_UI_TRANSITION_MS else 0L
+    }
+
+@OptIn(FlowPreview::class)
+internal fun nowPlayingCastConnection(connection: Flow<CastConnectionState>): Flow<CastConnectionState> =
+    connection.debounce { if (it == CastConnectionState.Connecting) CAST_UI_TRANSITION_MS else 0L }
 
 internal enum class SwipeAction { CommitNext, CommitPrevious, Next, Previous, None }
 
@@ -222,11 +241,18 @@ fun NowPlayingRoute(
     showLyrics: Boolean = false,
     onShowLyrics: (Boolean) -> Unit = {},
 ) {
-    val state by controller.state.collectAsStateWithLifecycle()
+    val presentation by
+        remember(controller) { nowPlayingPresentation(controller.state, controller.positionMs) }
+            .collectAsStateWithLifecycle(initialValue = null)
+    val (state, positionMs) =
+        presentation ?: run {
+            val playback by controller.state.collectAsStateWithLifecycle()
+            val position by controller.positionMs.collectAsStateWithLifecycle()
+            playback to position
+        }
     val lyrics by lyricsViewModel.ui.collectAsStateWithLifecycle()
     LaunchedEffect(showLyrics) { lyricsViewModel.setPaneOpen(showLyrics) }
     val keepScreenOn by remember { userPreferences.keepScreenOn() }.collectAsStateWithLifecycle(initialValue = false)
-    val positionMs by controller.positionMs.collectAsStateWithLifecycle()
     val sourceId = state.item?.sourceId ?: state.context?.sourceId
     val songId = state.item?.id
     val downloads by downloadRepository.states().collectAsStateWithLifecycle()
@@ -245,6 +271,12 @@ fun NowPlayingRoute(
     val audioOutput = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) rememberMediaAudioOutput() else null
     val castEnabled by controller.castEnabled.collectAsStateWithLifecycle()
     var showSpeakerPicker by remember { mutableStateOf(false) }
+    var speakerSelection by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(speakerSelection) {
+        val selection = speakerSelection ?: return@LaunchedEffect
+        selection.join()
+        speakerSelection = null
+    }
     val openSystemOutput: (() -> Unit)? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             { MediaRouter2.getInstance(activityContext).showSystemOutputSwitcher() }
@@ -307,6 +339,54 @@ fun NowPlayingRoute(
             ?.value
             .orEmpty()
     val targetPlayer = players.firstOrNull { it.playerId == (target as? PlaybackTarget.Speaker)?.playerId }
+    val connection = castSession?.connection?.collectAsStateWithLifecycle()?.value
+    val presentedConnection =
+        remember(castSession) { castSession?.connection?.let(::nowPlayingCastConnection) }
+            ?.collectAsStateWithLifecycle(initialValue = connection)
+            ?.value
+    val playerSnapshot =
+        castSession
+            ?.playerSnapshot
+            ?.collectAsStateWithLifecycle()
+            ?.value
+            .orEmpty()
+    val speaker = target as? PlaybackTarget.Speaker
+    val castStatus =
+        if (!castEnabled) {
+            null
+        } else {
+            when (presentedConnection) {
+                CastConnectionState.Offline -> {
+                    stringResource(R.string.cast_offline)
+                }
+
+                CastConnectionState.Connecting -> {
+                    stringResource(R.string.cast_connecting)
+                }
+
+                CastConnectionState.Unreachable -> {
+                    stringResource(R.string.music_assistant_unreachable)
+                }
+
+                CastConnectionState.NeedsToken -> {
+                    stringResource(R.string.music_assistant_needs_token)
+                }
+
+                CastConnectionState.Connected -> {
+                    if (connection == CastConnectionState.Connected && speaker != null &&
+                        playerSnapshot[speaker.playerId]?.available != true
+                    ) {
+                        stringResource(R.string.cast_selected_speaker_unavailable)
+                    } else {
+                        null
+                    }
+                }
+
+                CastConnectionState.Off, null -> {
+                    null
+                }
+            }
+        }
     val group = speakerGroup(players, target)
     val volumePlayer = group ?: targetPlayer
     NowPlayingScreen(
@@ -354,6 +434,7 @@ fun NowPlayingRoute(
         onShowLyrics = onShowLyrics,
         onRetryLyrics = lyricsViewModel::retry,
         onSelectLyricsLanguage = lyricsViewModel::selectLanguage,
+        castStatus = castStatus.takeIf { speaker != null },
         audioOutputName = if (castEnabled) state.speakerName else outputName,
         audioOutputType = if (castEnabled) null else audioOutput?.type,
         onOpenOutputSwitcher =
@@ -369,6 +450,7 @@ fun NowPlayingRoute(
             phoneOutput = outputName,
             openSystemOutput = openSystemOutput,
             players = players,
+            castStatus = castStatus,
             target = target,
             controls = controls,
             hasCastQueue =
@@ -385,14 +467,15 @@ fun NowPlayingRoute(
                     .value,
             onSetGrouped = controller::setSpeakerGrouped,
             onRecoverGroup = controller::recoverSpeakerGroup,
+            selectingSpeaker = speakerSelection != null,
+            speakerActionsEnabled = connection == CastConnectionState.Connected,
             onGroupTransfer = { speaker, moveMembers ->
-                controller.selectPlaybackTarget(speaker, moveGroupMembers = moveMembers)
-                showSpeakerPicker = false
+                speakerSelection = controller.selectPlaybackTarget(speaker, moveGroupMembers = moveMembers)
             },
             colors = artwork?.scheme ?: MaterialTheme.colorScheme,
             onSelect = {
-                controller.selectPlaybackTarget(it)
-                showSpeakerPicker = false
+                speakerSelection = controller.selectPlaybackTarget(it)
+                if (it == PlaybackTarget.Phone) showSpeakerPicker = false
             },
             onDismiss = { showSpeakerPicker = false },
             onStopCasting = {
@@ -451,6 +534,7 @@ fun NowPlayingScreen(
     audioOutputName: String? = null,
     audioOutputType: Int? = null,
     speakerVolume: (@Composable () -> Unit)? = null,
+    castStatus: String? = null,
 ) {
     val playButtonSize = 90.dp
     val playCircleDiameter = playButtonSize * 20f / 24f
@@ -550,8 +634,9 @@ fun NowPlayingScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = state.speakerName?.let { stringResource(R.string.cast_playing_on, it) } ?: title,
-                                        maxLines = 1,
+                                        text =
+                                            castStatus ?: state.speakerName?.let { stringResource(R.string.cast_playing_on, it) } ?: title,
+                                        maxLines = if (castStatus == null) 1 else 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }

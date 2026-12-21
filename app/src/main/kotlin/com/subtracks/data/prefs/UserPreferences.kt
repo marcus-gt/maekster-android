@@ -305,7 +305,33 @@ class UserPreferences(
 
     suspend fun setMusicAssistantSpeaker(playerId: String?) {
         store.edit {
+            if (it[maSpeakerKey] != playerId) it.writeMusicAssistantIdle(null)
             if (playerId == null) it.remove(maSpeakerKey) else it[maSpeakerKey] = playerId
+        }
+    }
+
+    internal suspend fun musicAssistantIdle(playerId: String): Pair<String, Long>? {
+        val prefs = store.data.first()
+        if (prefs[maSpeakerKey] != playerId) return null
+        val signature = prefs[maIdleSignatureKey] ?: return null
+        val since = prefs[maIdleSinceKey] ?: return null
+        return signature to since
+    }
+
+    internal suspend fun setMusicAssistantIdle(
+        playerId: String,
+        checkpoint: Pair<String, Long>?,
+    ) {
+        store.edit { if (it[maSpeakerKey] == playerId) it.writeMusicAssistantIdle(checkpoint) }
+    }
+
+    private fun MutablePreferences.writeMusicAssistantIdle(checkpoint: Pair<String, Long>?) {
+        if (checkpoint == null) {
+            remove(maIdleSignatureKey)
+            remove(maIdleSinceKey)
+        } else {
+            this[maIdleSignatureKey] = checkpoint.first
+            this[maIdleSinceKey] = checkpoint.second
         }
     }
 
@@ -325,7 +351,10 @@ class UserPreferences(
     suspend fun setMusicAssistantEnabled(enabled: Boolean) {
         store.edit {
             it[maEnabledKey] = enabled
-            if (!enabled) it.remove(maSpeakerKey)
+            if (!enabled) {
+                it.remove(maSpeakerKey)
+                it.writeMusicAssistantIdle(null)
+            }
         }
     }
 
@@ -341,6 +370,7 @@ class UserPreferences(
                 if (prefs[maUrlKey] != url || prefs[maSourceKey] != sourceId) {
                     prefs.remove(maLeaderKey)
                     prefs.remove(maSpeakerKey)
+                    prefs.writeMusicAssistantIdle(null)
                 }
                 prefs[maUrlKey] = url
                 prefs[maSourceKey] = sourceId
@@ -372,6 +402,7 @@ class UserPreferences(
             prefs.remove(maUserKey)
             prefs.remove(maLeaderKey)
             prefs.remove(maSpeakerKey)
+            prefs.writeMusicAssistantIdle(null)
             prefs.remove(maTokenKey)
         }
     }
@@ -382,6 +413,8 @@ class UserPreferences(
     private val maUserKey = stringPreferencesKey("music_assistant_username")
     private val maLeaderKey = stringPreferencesKey("music_assistant_preferred_leader")
     private val maSpeakerKey = stringPreferencesKey("ma_selected_speaker")
+    private val maIdleSignatureKey = stringPreferencesKey("ma_idle_signature")
+    private val maIdleSinceKey = longPreferencesKey("ma_idle_since")
     private val maTokenKey = stringPreferencesKey("music_assistant_token")
 
     fun listenBrainz(): Flow<ListenBrainzSettings> =

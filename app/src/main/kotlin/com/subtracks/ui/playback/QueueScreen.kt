@@ -53,12 +53,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.subtracks.R
 import com.subtracks.data.model.CoverArtRef
 import com.subtracks.data.model.SongItem
-import com.subtracks.data.musicassistant.CastSession
+import com.subtracks.data.musicassistant.CastQueueItem
 import com.subtracks.data.repo.DownloadRepository
 import com.subtracks.data.repo.QUEUE_CHUNK
 import com.subtracks.data.repo.QueueRepository
@@ -70,7 +71,9 @@ import com.subtracks.ui.components.EmptyState
 import com.subtracks.ui.components.LoadingState
 import com.subtracks.ui.components.rememberViewportFill
 import com.subtracks.ui.library.SongRow
+import com.subtracks.ui.library.TrackRow
 import com.subtracks.ui.playlist.SaveQueueRoute
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -308,7 +311,16 @@ fun QueueRoute(
     val castSession = controller.castSession
     val speaker = playback.speakerName
     if (speaker != null && castSession != null) {
-        CastQueueScreen(castSession, speaker, playback.position, controller::playCastItem, onBack, modifier)
+        val activeQueue by castSession.queue.collectAsStateWithLifecycle()
+        CastQueueScreen(
+            items = castSession.queueItems,
+            speaker = speaker,
+            activeItemId = activeQueue?.currentItem?.queueItemId?.takeIf { playback.position != null },
+            coverArt = castSession::artwork,
+            onPlay = controller::playCastItem,
+            onBack = onBack,
+            modifier = modifier,
+        )
         return
     }
     val titleResources = LocalResources.current
@@ -362,20 +374,21 @@ fun QueueRoute(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CastQueueScreen(
-    session: CastSession,
+internal fun CastQueueScreen(
+    items: Flow<PagingData<CastQueueItem>>,
     speaker: String,
-    position: Long?,
+    activeItemId: String?,
+    coverArt: (CastQueueItem) -> CoverArtRef?,
     onPlay: (String) -> Unit,
     onBack: () -> Unit,
-    modifier: Modifier,
+    modifier: Modifier = Modifier,
 ) {
-    val queue = session.queueItems.collectAsLazyPagingItems()
+    val queue = items.collectAsLazyPagingItems()
     Scaffold(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.cast_playing_on, speaker)) },
+                title = { QueueHeading(stringResource(R.string.cast_playing_on, speaker)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.navigation_back))
@@ -384,27 +397,32 @@ private fun CastQueueScreen(
             )
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-            if (queue.itemCount == 0 && queue.loadState.refresh is androidx.paging.LoadState.NotLoading) {
-                item { Text(stringResource(R.string.cast_speaker_queue_empty), Modifier.padding(16.dp)) }
+        when {
+            queue.itemCount == 0 && queue.loadState.refresh is androidx.paging.LoadState.Loading -> {
+                LoadingState(Modifier.padding(padding))
             }
-            items(queue.itemCount, key = queue.itemKey { it.queueItemId }) { index ->
-                val item = queue[index] ?: return@items
-                androidx.compose.material3.ListItem(
-                    headlineContent = {
-                        val color =
-                            if (position ==
-                                index.toLong()
-                            ) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        Text(item.title, color = color)
-                    },
-                    supportingContent = { Text(item.artists.joinToString(", ")) },
-                    modifier = Modifier.clickable { onPlay(item.queueItemId) },
-                )
+
+            queue.itemCount == 0 && queue.loadState.refresh is androidx.paging.LoadState.NotLoading -> {
+                EmptyState(stringResource(R.string.cast_speaker_queue_empty), Modifier.padding(padding))
+            }
+
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(padding),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    items(queue.itemCount, key = queue.itemKey { it.queueItemId }) { index ->
+                        val item = queue[index] ?: return@items
+                        TrackRow(
+                            title = item.title,
+                            artist = item.artists.joinToString(", "),
+                            artwork = { coverArt(item) },
+                            artworkLabel = item.album ?: item.title,
+                            isPlaying = item.queueItemId == activeItemId,
+                            modifier = Modifier.clickable { onPlay(item.queueItemId) },
+                        )
+                    }
+                }
             }
         }
     }
@@ -497,18 +515,11 @@ fun QueueScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text(stringResource(R.string.queue_title))
+                    val subtitle =
                         contextTitle?.takeIf { it.isNotBlank() }?.let {
-                            Text(
-                                if (contextSimilar) it else stringResource(R.string.queue_playing_from, it),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (contextSimilar) it else stringResource(R.string.queue_playing_from, it)
                         }
-                    }
+                    QueueHeading(subtitle)
                 },
                 actions = {
                     if (canClearUpcoming || rows.any { it.upNext } || canSaveAsPlaylist) {
@@ -636,6 +647,22 @@ fun QueueScreen(
                     item(key = "fill") { Spacer(Modifier.height(fill)) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QueueHeading(subtitle: String?) {
+    Column {
+        Text(stringResource(R.string.queue_title))
+        if (subtitle != null) {
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

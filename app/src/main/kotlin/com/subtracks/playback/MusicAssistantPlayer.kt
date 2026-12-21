@@ -32,6 +32,7 @@ internal class MusicAssistantPlayer(
     parentScope: CoroutineScope,
     private val cast: CastSession,
     private val target: StateFlow<PlaybackTarget>,
+    private val outputLabel: String,
 ) : SimpleBasePlayer(looper) {
     private val scope = CoroutineScope(parentScope.coroutineContext + Job(parentScope.coroutineContext[Job]))
     private var neighbours: CastSession.SessionNeighbours? = null
@@ -59,8 +60,7 @@ internal class MusicAssistantPlayer(
 
     override fun getState(): State {
         val speakers = cast.playerSnapshot.value
-        val speaker = speakers[speakerId]
-        val queue = cast.queue.value?.takeIf { speaker?.available == true && !speaker.onOtherSource && it.queueId == speaker.queueId }
+        val queue = speakers.castingQueue(speakerId, cast.queue.value)
         val current = cast.currentItem.value?.takeIf { it.queueItemId == queue?.currentItem?.queueItemId }
         val nearby = neighbours?.takeIf { it.currentId == current?.queueItemId }
         val playlist = if (current == null) emptyList() else listOfNotNull(nearby?.previous, current, nearby?.next)
@@ -106,7 +106,7 @@ internal class MusicAssistantPlayer(
             MediaMetadata
                 .Builder()
                 .setTitle(item.title)
-                .setArtist(item.artists.joinToString(", ").ifEmpty { null })
+                .setArtist(listOfNotNull(item.artists.joinToString(", ").ifEmpty { null }, outputLabel).joinToString(" · "))
                 .setAlbumTitle(item.album)
                 .setDurationMs(item.durationMs)
                 .setArtworkUri(item.coverArtId?.let { CoverArtArtwork.uri(it, item.sourceId) })

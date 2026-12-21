@@ -37,9 +37,10 @@ internal fun SpeakerVolume(
     controls: CastSpeakerControls,
     modifier: Modifier = Modifier,
     group: Boolean = false,
+    showMute: Boolean = true,
 ) {
     val level = player.controllableVolume(group)
-    val muted = player.volumeMuted?.takeIf { player.available && player.supportsMute && !group }
+    val muted = player.volumeMuted?.takeIf { showMute && player.available && player.supportsMute && !group }
     if (level == null && muted == null) return
 
     Column(modifier.fillMaxWidth()) {

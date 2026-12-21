@@ -30,7 +30,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-enum class CastConnectionState { Off, Connecting, Connected, Unreachable, NeedsToken }
+enum class CastConnectionState { Off, Offline, Connecting, Connected, Unreachable, NeedsToken }
+
+internal const val CAST_UI_TRANSITION_MS = 500L
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CastSession(
@@ -55,6 +57,7 @@ class CastSession(
 
     private data class ConnectionRequest(
         val configuration: Configuration?,
+        val offline: Boolean,
         val networkAvailable: Boolean,
         val networkRevision: Int,
     )
@@ -71,6 +74,11 @@ class CastSession(
         val revision: Long = 0,
     )
 
+    private class QueueReplacement(
+        val queueId: String,
+        val previousItemId: String,
+    )
+
     private val queueCommands = Mutex()
     private val playerUpdates = MutableStateFlow<Map<String, GroupPlayerUpdate>>(emptyMap())
     private var playerUpdateRevision = 0L
@@ -84,6 +92,11 @@ class CastSession(
     internal val groups = GroupCoordinator(playerUpdates)
     private val activeQueue = MutableStateFlow<MaPlayerQueue?>(null)
     val queue = activeQueue.asStateFlow()
+    private val replacing = MutableStateFlow<QueueReplacement?>(null)
+    internal val playbackQueue =
+        combine(queue, replacing) { queue, replacement ->
+            queue?.takeUnless { replacement?.queueId == it.queueId && replacement.previousItemId == it.currentItem?.queueItemId }
+        }
     private val queueRoute = MutableStateFlow<QueueRoute?>(null)
     private val activeClock = MutableStateFlow<CastClock?>(null)
     val clock = activeClock.asStateFlow()
@@ -168,11 +181,18 @@ class CastSession(
     fun artwork(item: CastQueueItem): CoverArtRef? = mapper.artwork(item)
 
     val players =
-        currentPlayers
-            .transformLatest { snapshot ->
-                if (snapshot.isNotEmpty()) delay(PLAYER_UPDATE_DELAY_MS)
-                emit(snapshot.values.toList())
-            }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+        combine(currentPlayers, connection) { snapshot, state ->
+            snapshot.values.toList() to state
+        }.transformLatest { (speakers, state) ->
+            if (speakers.isNotEmpty()) {
+                delay(PLAYER_UPDATE_DELAY_MS)
+            } else if (state == CastConnectionState.Connecting || state == CastConnectionState.Connected ||
+                state == CastConnectionState.Unreachable
+            ) {
+                delay(CAST_UI_TRANSITION_MS)
+            }
+            emit(speakers)
+        }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     internal val preferredGroupLeader = settings.map { it.preferredGroupLeader }.distinctUntilChanged()
 
@@ -185,8 +205,8 @@ class CastSession(
                     !suspended && !testing && (visible || speaker != null)
                 }
             val configuration =
-                combine(settings, activeSourceId, offline, needed) { saved, sourceId, isOffline, isNeeded ->
-                    if (isNeeded && !isOffline && saved.enabled && sourceId != null && saved.sourceId == sourceId &&
+                combine(settings, activeSourceId, needed) { saved, sourceId, isNeeded ->
+                    if (isNeeded && saved.enabled && sourceId != null && saved.sourceId == sourceId &&
                         saved.url.isNotBlank()
                     ) {
                         Configuration(sourceId, saved.url, saved.tokenCiphertext)
@@ -195,14 +215,18 @@ class CastSession(
                     }
                 }.distinctUntilChanged()
             var rejectedToken: String? = null
-            combine(configuration, networkAvailable.withIndex()) { config, network ->
-                ConnectionRequest(config, network.value, network.index)
+            combine(configuration, offline, networkAvailable.withIndex()) { config, isOffline, network ->
+                ConnectionRequest(config, isOffline, network.value, network.index)
             }.collectLatest { request ->
                 val config = request.configuration
                 val token = config?.ciphertext?.let(decryptToken)
                 when {
                     config == null -> {
                         mutableConnection.value = CastConnectionState.Off
+                    }
+
+                    request.offline -> {
+                        mutableConnection.value = CastConnectionState.Offline
                     }
 
                     token.isNullOrBlank() || token == rejectedToken -> {
@@ -241,6 +265,7 @@ class CastSession(
 
     internal suspend fun commandQueue(
         playerId: String,
+        replacingQueue: Boolean = false,
         command: suspend MusicAssistantApi.(String, MaPlayerQueue?) -> Unit,
     ) = queueCommands.withLock {
         if (target.value != playerId) return@withLock
@@ -249,8 +274,28 @@ class CastSession(
             throw MusicAssistantException.Disconnected()
         }
         val queueId = player.queueId
-        api.command(queueId, activeQueue.value?.takeIf { it.queueId == queueId })
+        val snapshot = activeQueue.value?.takeIf { it.queueId == queueId }
+        val previous = if (replacingQueue) (snapshot ?: api.queue(queueId)).currentItem else null
+        val replacement = previous?.let { QueueReplacement(queueId, it.queueItemId) }
+        if (replacement != null) replacing.value = replacement
+        try {
+            api.command(queueId, snapshot)
+        } catch (failure: Throwable) {
+            if (replacement != null) replacing.compareAndSet(replacement, null)
+            throw failure
+        }
+        if (replacement != null) {
+            scope.launch {
+                delay(3_000)
+                replacing.compareAndSet(replacement, null)
+            }
+        }
     }
+
+    internal suspend fun quietSpeakerQueue(playerId: String) =
+        commandQueue(playerId) { queueId, _ ->
+            if (!requireSpeaker(queueId).onOtherSource) pauseIfPlaying(queueId)
+        }
 
     internal suspend fun moveQueue(
         fromPlayerId: String,
@@ -262,7 +307,13 @@ class CastSession(
         commandQueue(fromPlayerId) { sourceId, snapshot ->
             val source = requireSpeaker(sourceId)
             val destination = requireSpeaker(toPlayerId)
-            if (sourceId == toPlayerId || source.onOtherSource || (snapshot ?: queue(sourceId)).items == 0) {
+            if (sourceId == toPlayerId) {
+                onMoved()
+                return@commandQueue
+            }
+            if (source.onOtherSource || (snapshot ?: queue(sourceId)).items == 0) {
+                val destinationLeader = requireSpeaker(destination.queueId)
+                if (!destinationLeader.onOtherSource) pauseIfPlaying(destinationLeader.playerId)
                 onMoved()
                 return@commandQueue
             }
@@ -299,19 +350,25 @@ class CastSession(
             if (grouped) {
                 if (speakerId == leaderId || speaker.syncedTo == leaderId) return@commandQueue
                 if (!speaker.canJoin(leader, preferred)) return@commandQueue
+                val before = snapshot ?: queue(leaderId)
+                val position = if (snapshot == null) before.elapsedTime.toPositionMs() else positionMs()
                 if (speakerId == preferred) {
-                    regroupUnderPreferred(leaderId, speaker, members, snapshot ?: queue(leaderId), onTargetChanged)
+                    regroupUnderPreferred(leaderId, speaker, members, before, onTargetChanged)
+                    restorePositionAfterJoin(speakerId, before, position)
                 } else {
                     detachFollower(speaker)
                     changeMembers(leaderId, add = listOf(speakerId))
+                    restorePositionAfterJoin(leaderId, before, position)
                 }
             } else if (speakerId == leaderId && members.isNotEmpty()) {
                 val revision = playerUpdateRevision
                 ungroup(leaderId)
                 onTargetChanged(groups.awaitLeaderRemoval(leaderId, members, revision))
+                pauseDetachedSpeaker(leaderId)
             } else if (speaker.syncedTo == leaderId) {
                 changeMembers(leaderId, remove = listOf(speakerId))
                 if (targetId == speakerId) onTargetChanged(leaderId)
+                pauseDetachedSpeaker(speakerId)
             }
         }
     }
@@ -347,6 +404,30 @@ class CastSession(
         changeMembers(preferred.playerId, add = members + leaderId)
     }
 
+    private suspend fun MusicAssistantApi.restorePositionAfterJoin(
+        queueId: String,
+        before: MaPlayerQueue,
+        positionMs: Long,
+    ) {
+        val itemId = before.currentItem?.queueItemId ?: return
+        if (before.state != MaPlaybackState.Playing || positionMs < 3_000) return
+        val after = queue(queueId)
+        if (after.state == MaPlaybackState.Playing && after.currentItem?.queueItemId == itemId && after.elapsedTime in 0.0..1.0) {
+            seek(queueId, (positionMs / 1_000).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        }
+    }
+
+    private suspend fun MusicAssistantApi.pauseDetachedSpeaker(playerId: String) {
+        val player = currentPlayers.value[playerId] ?: return
+        if (player.available && player.syncedTo == null && player.groupMembers.none { it != playerId }) {
+            pauseIfPlaying(playerId)
+        }
+    }
+
+    private suspend fun MusicAssistantApi.pauseIfPlaying(queueId: String) {
+        if (queue(queueId).state == MaPlaybackState.Playing) pause(queueId)
+    }
+
     private suspend fun MusicAssistantApi.detachFollower(speaker: MaPlayer) {
         val leader = speaker.syncedTo ?: return
         changeMembers(leader, remove = listOf(speaker.playerId))
@@ -373,12 +454,101 @@ class CastSession(
         val skipped: Int,
     )
 
-    internal suspend fun readQueueForPhone(
-        api: MusicAssistantApi,
+    internal suspend fun handBackQueue(
+        playerId: String,
+        sourceId: Long,
+        onReady: suspend (PhoneQueue) -> Unit,
+    ) = groups.run(playerId) {
+        commandQueue(playerId) { queueId, _ ->
+            val leader = requireSpeaker(queueId)
+            pause(queueId)
+            val imported = readQueueForPhone(queueId, sourceId)
+            val members = leader.groupMembers - queueId
+            if (members.isNotEmpty()) changeMembers(queueId, remove = members)
+            onReady(imported)
+        }
+    }
+
+    internal data class IdleOutput(
+        val playerId: String,
+        val signature: String,
+    )
+
+    private data class IdleObservation(
+        val playerId: String,
+        val signature: String?,
+        val canResumeTimer: Boolean,
+    )
+
+    internal fun idleOutputExpirations(
+        selectedSpeaker: Flow<String?>,
+        load: suspend (String) -> Pair<String, Long>?,
+        save: suspend (String, Pair<String, Long>?) -> Unit,
+    ): Flow<IdleOutput> =
+        combine(selectedSpeaker, connection, playerSnapshot, queue) { selected, state, players, queue ->
+            val queueId = players[selected]?.takeIf { it.available }?.queueId
+            val leader = players[queueId]
+            if (selected == null || state != CastConnectionState.Connected || leader?.available != true ||
+                queue == null || queue.queueId != queueId
+            ) {
+                null
+            } else {
+                IdleObservation(
+                    selected,
+                    leader.idleSignature(queue),
+                    queue.elapsedTimeLastUpdated?.let { it.isFinite() && it > 0 } == true,
+                )
+            }
+        }.distinctUntilChanged().transformLatest { observation ->
+            if (observation == null) return@transformLatest
+            val (playerId, signature, canResumeTimer) = observation
+            if (signature == null) {
+                save(playerId, null)
+                return@transformLatest
+            }
+
+            val now = wallTimeMs()
+            val saved = if (canResumeTimer) load(playerId) else null
+            val since = saved?.takeIf { it.first == signature && it.second in 0..now }?.second ?: now
+            if (canResumeTimer && saved != (signature to since)) save(playerId, signature to since)
+            if (!canResumeTimer) save(playerId, null)
+            delay((IDLE_OUTPUT_TIMEOUT_MS - (now - since)).coerceAtLeast(0L))
+            while (true) {
+                emit(IdleOutput(playerId, signature))
+                delay(IDLE_OUTPUT_RETRY_MS)
+            }
+        }
+
+    internal suspend fun releaseIdleOutput(
+        expired: IdleOutput,
+        onReleased: suspend () -> Unit,
+    ) = groups.run(expired.playerId) {
+        commandQueue(expired.playerId) { queueId, _ ->
+            val selected = player(expired.playerId)
+            if (!selected.available || selected.queueId != queueId) return@commandQueue
+            val leader = if (selected.playerId == queueId) selected else player(queueId)
+            if (leader.idleSignature(queue(queueId)) != expired.signature) return@commandQueue
+            val members = leader.groupMembers - queueId
+            if (members.isNotEmpty()) changeMembers(queueId, remove = members)
+            onReleased()
+        }
+    }
+
+    private fun MaPlayer.idleSignature(queue: MaPlayerQueue): String? {
+        if (!available || queueId != queue.queueId || onOtherSource || playbackState == MaPlaybackState.Playing ||
+            (queue.state != MaPlaybackState.Idle && queue.state != MaPlaybackState.Paused)
+        ) {
+            return null
+        }
+        return listOf(queue.state, queue.elapsedTimeLastUpdated, queue.elapsedTime, queue.currentItem?.queueItemId, queue.queueId)
+            .joinToString("|")
+    }
+
+    private suspend fun MusicAssistantApi.readQueueForPhone(
         queueId: String,
         sourceId: Long,
     ): PhoneQueue {
-        val queue = api.queue(queueId)
+        val queue = queue(queueId)
         val position = CastClock.fromQueue(queue, wallTimeMs(), nowMs()).positionAt(nowMs())
         val songs = mutableListOf<String>()
         var cursor = 0
@@ -388,7 +558,7 @@ class CastSession(
         val current = queue.currentIndex ?: 0
         while (offset < queue.items) {
             val limit = minOf(CastQueuePagingSource.PAGE_SIZE, queue.items - offset)
-            val items = api.queueItems(queueId, limit, offset)
+            val items = queueItems(queueId, limit, offset)
             if (items.size != limit) throw MusicAssistantException.Protocol("The speaker queue changed during hand-back")
             val page =
                 items.mapIndexed { index, item ->
@@ -439,6 +609,11 @@ class CastSession(
 
     private fun updateQueue(queue: MaPlayerQueue) {
         activeQueue.value = queue
+        val replacement = replacing.value
+        val itemId = queue.currentItem?.queueItemId
+        if (replacement?.queueId == queue.queueId && itemId != null && itemId != replacement.previousItemId) {
+            replacing.compareAndSet(replacement, null)
+        }
         activeClock.value = CastClock.fromQueue(queue, wallTimeMs(), nowMs())
     }
 
@@ -599,5 +774,7 @@ class CastSession(
         const val INITIAL_BACKOFF_MS = 1_000L
         const val MAX_BACKOFF_MS = 30_000L
         const val PLAYER_UPDATE_DELAY_MS = 100L
+        const val IDLE_OUTPUT_TIMEOUT_MS = 60 * 60 * 1_000L
+        const val IDLE_OUTPUT_RETRY_MS = 60_000L
     }
 }

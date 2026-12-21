@@ -49,6 +49,15 @@ class MusicAssistantPlayerTest {
             assertEquals(17_500, player.currentPosition)
             assertTrue(player.isPlaying)
 
+            fixture.api.updatePlayer(MEMBER) { it.copy(activeSource = LEADER) }
+            runCurrent()
+            assertTrue(player.isPlaying)
+            assertTrue(
+                player.mediaMetadata.artist
+                    .toString()
+                    .endsWith("Music Assistant"),
+            )
+
             fixture.api.updatePlayer(MEMBER) { it.copy(activeSource = "line-in") }
             runCurrent()
             assertEquals(0, player.mediaItemCount)
@@ -169,7 +178,7 @@ class MusicAssistantPlayerTest {
                 wallTimeMs = { (api.serverNowSeconds * 1_000).toLong() + scope.testScheduler.currentTime },
                 nowMs = { scope.testScheduler.currentTime },
             )
-        val player = MusicAssistantPlayer(Looper.getMainLooper(), scope.backgroundScope, session, target)
+        val player = MusicAssistantPlayer(Looper.getMainLooper(), scope.backgroundScope, session, target, "Music Assistant")
 
         suspend fun playQueue() {
             session.setSpeakerTarget(MEMBER)

@@ -14,16 +14,24 @@ sealed interface PlaybackTarget {
     ) : PlaybackTarget
 }
 
+internal fun Map<String, MaPlayer>.castingQueue(
+    playerId: String?,
+    queue: MaPlayerQueue?,
+): MaPlayerQueue? {
+    val speaker = get(playerId)?.takeIf { it.available } ?: return null
+    val leader = get(speaker.queueId)?.takeIf { it.available && !it.onOtherSource } ?: return null
+    if (speaker.onOtherSource && speaker.activeSource != leader.playerId) return null
+    return queue?.takeIf { it.queueId == leader.playerId }
+}
+
 internal fun castPlaybackState(
     target: PlaybackTarget.Speaker,
-    speaker: MaPlayer?,
-    queue: MaPlayerQueue?,
+    players: Map<String, MaPlayer>,
+    snapshot: MaPlayerQueue?,
     item: CastQueueItem?,
 ): PlaybackState {
-    val name = speaker?.displayName ?: target.playerId
-    if (speaker?.available != true || speaker.onOtherSource || queue?.queueId != speaker.queueId) {
-        return PlaybackState(speakerName = name)
-    }
+    val name = players[target.playerId]?.displayName ?: target.playerId
+    val queue = players.castingQueue(target.playerId, snapshot) ?: return PlaybackState(speakerName = name)
     val current = item?.takeIf { it.queueItemId == queue.currentItem?.queueItemId }
     return PlaybackState(
         item =

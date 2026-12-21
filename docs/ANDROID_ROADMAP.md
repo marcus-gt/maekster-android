@@ -1047,7 +1047,7 @@ off by default behind a settings switch. Branch `feature/casting` (created 11 De
 | CAST-12 | [Move the queue to another speaker](https://github.com/marcus-gt/maekster-android/issues/117) | CAST-07 | Complete |
 | CAST-13 | [Group speakers safely](https://github.com/marcus-gt/maekster-android/issues/118) | CAST-09, CAST-12 | Complete |
 | CAST-14 | [Cast plays in local history](https://github.com/marcus-gt/maekster-android/issues/119) | CAST-05 | Complete |
-| CAST-15 | [Error states, docs and live check](https://github.com/marcus-gt/maekster-android/issues/120) | CAST-00 to CAST-14 | Not started |
+| CAST-15 | [Error states, docs and live check](https://github.com/marcus-gt/maekster-android/issues/120) | CAST-00 to CAST-14 | In progress |
 
 ---
 
@@ -1073,7 +1073,7 @@ All decided on 10 November 2026.
 | D14 | Translations | **English only.** No translation workflow; the 27 inherited partial locales are removed in M1.1 |
 | D15 | Crossfade | **Agreed.** Prototype in M3.8, drop if it compromises gapless. On hold since 16 Nov 2026 (issue #13) |
 | D16 | Casting | **Wanted, later.** Deferred to Post-M4 (former M4.7, issue #3); ordinary playback must never depend on Play Services. **Approach chosen (owner, 11 Dec 2026):** through the owner's self-hosted Music Assistant to BluOS speakers, no Google Cast; plan in the [casting track](#post-m4--casting-to-speakers-through-music-assistant) |
-| D22 | Casting architecture ([#3](https://github.com/marcus-gt/maekster-android/issues/3)) | **Agreed (owner approved the plan, 11 Dec 2026).** A `PlaybackTarget` (this phone or a speaker) owned by `PlaybackController`, which routes commands to an app-scoped `CastSession` while casting and to the local window otherwise. An MA-backed Media3 `SimpleBasePlayer` is swapped into the existing `MediaSession` for system surfaces only. Starting an album mid-way uses `start_item` (earlier tracks dropped). Details and alternatives in the [starter handoff](handoffs/CAST-starter.md#architecture-d22) |
+| D22 | Casting architecture ([#3](https://github.com/marcus-gt/maekster-android/issues/3)) | **Final.** `PlaybackController` routes phone and speaker playback. The app-scoped `CastSession` owns the Music Assistant connection and tracks the server-owned queue. `PlaybackService` swaps a Music Assistant-backed Media3 player into its existing session for system controls. Starting an album mid-way uses `start_item` and omits earlier tracks. See [casting architecture](architecture.md#casting-through-music-assistant-d22). |
 | D17 | Internet radio | **Dropped (16 Nov 2026).** Not needed; M3.9 is skipped |
 | D19 | Home-screen widget toolkit ([UX-32](https://github.com/marcus-gt/maekster-android/issues/22)) | **Agreed (24 Nov 2026).** Plain `AppWidgetProvider` + `RemoteViews`, no Glance: no new dependency or background worker, updates only on player changes. Revisit Glance if widgets grow (lists, several layouts). Revisited 26 Nov 2026 for the widget family (#62): still `RemoteViews`, with `RemoteCollectionItems` for lists |
 | D20 | Android versions for the new widgets ([#62](https://github.com/marcus-gt/maekster-android/issues/62)) | **Agreed (26 Nov 2026).** Android 12+ (API 31) only for the widgets added in wave W; no `core-remoteviews` backport. The UX-32 Now Playing widget keeps working on older versions |

@@ -204,6 +204,7 @@ class PlaybackService : MediaSessionService() {
                 ).setBitmapLoader(loader)
                 .setCallback(starCallback)
                 .build()
+                .also(::addSession)
 
         val target = koin.get<PlaybackController>().target
         val cast = koin.get<CastSession>()
@@ -224,7 +225,14 @@ class PlaybackService : MediaSessionService() {
                             if (remotePlayer != null) return@collect
                             exoPlayer.pause()
                             exoPlayer.setAudioAttributes(attributes, false)
-                            val remote = MusicAssistantPlayer(player.applicationLooper, scope, cast, target)
+                            val remote =
+                                MusicAssistantPlayer(
+                                    player.applicationLooper,
+                                    scope,
+                                    cast,
+                                    target,
+                                    getString(R.string.music_assistant_title),
+                                )
                             remotePlayer = remote
                             session?.setPlayer(remote)
                             observeStar(null)
@@ -235,12 +243,8 @@ class PlaybackService : MediaSessionService() {
         castStarJob =
             scope.launch {
                 combine(target, cast.playerSnapshot, cast.queue, cast.currentItem) { selected, players, queue, item ->
-                    val speaker = players[(selected as? PlaybackTarget.Speaker)?.playerId]
-                    item
-                        ?.takeIf {
-                            speaker?.available == true && !speaker.onOtherSource && queue?.queueId == speaker.queueId &&
-                                queue.currentItem?.queueItemId == it.queueItemId
-                        }?.let { it.sourceId to it.songId }
+                    val activeQueue = players.castingQueue((selected as? PlaybackTarget.Speaker)?.playerId, queue)
+                    item?.takeIf { activeQueue?.currentItem?.queueItemId == it.queueItemId }?.let { it.sourceId to it.songId }
                 }.distinctUntilChanged().collect { item ->
                     if (remotePlayer != null) observeStar(item?.second, item?.first)
                 }

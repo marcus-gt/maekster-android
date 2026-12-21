@@ -1,5 +1,7 @@
 package com.subtracks.playback
 
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Context
 import android.os.Looper
 import androidx.annotation.OptIn
@@ -93,6 +95,24 @@ class CastPlaybackServiceTest {
 
             runBlocking { preferences.setMusicAssistantEnabled(false) }
             await { session.player === local }
+        }
+
+    @Test
+    fun publishesCastMediaControlsFromItsRegisteredSession() =
+        withService { service, session, api, cast, playback, _ ->
+            assertEquals(listOf(session), service.sessions)
+            await { playback.castEnabled.value }
+            playback.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+            await { cast.queue.value != null }
+            runBlocking { api.playMedia("speaker", listOf("opensubsonic://track/present"), MaQueueOption.Replace) }
+
+            val manager = service.getSystemService(NotificationManager::class.java)
+            await {
+                manager.activeNotifications.any {
+                    it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == "present" &&
+                        it.notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
+                }
+            }
         }
 
     @Test

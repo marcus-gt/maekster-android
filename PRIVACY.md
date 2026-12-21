@@ -39,12 +39,18 @@ Opening a fresh release takes you to its page on `musicbrainz.org` in your brows
 
 ## Optional self-hosted Music Assistant
 
-Casting is off by default. In Settings > Integrations > Music Assistant, "Test connection" opens
-a temporary WebSocket to the address you enter and sends your Music Assistant token to authenticate.
-The test reads the server version and the token's account name and role. The token is encrypted on
-the device and the connection is bound to the active music server. The test sends no music server
-credentials, listening history or library data. Turning casting off or using Disconnect sends no
-authentication request. Disconnect removes the saved Music Assistant settings.
+Casting is off by default. Settings > Integrations > Music Assistant stores the address and encrypted
+Music Assistant token for the active music server. When enabled, maekster uses the token to connect to
+the configured Music Assistant instance while the app is in the foreground or a speaker is selected.
+"Test connection" authenticates on a temporary WebSocket and reads the server version and the token's
+account name and role. Disconnect removes the saved Music Assistant settings.
+
+The casting connection reads speakers and their queues and sends playback, volume and grouping commands,
+including speaker and queue IDs and media identifiers for selected music. maekster sends no music server
+credentials or custom headers to Music Assistant. Music Assistant controls what it records or forwards
+through its own scrobbling configuration. maekster saves observed cast plays in on-device history and sends
+no scrobbles or now-playing submissions for speaker playback. Turning casting off or enabling offline mode
+closes the casting connection.
 
 ## Contact
 

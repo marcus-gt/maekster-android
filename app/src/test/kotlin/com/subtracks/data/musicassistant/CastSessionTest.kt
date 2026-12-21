@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -68,6 +69,121 @@ class CastSessionTest {
         }
 
     @Test
+    fun resetsTheIdleOutputOnlyAfterAnUninterruptedHourAndConfirmedDetachment() =
+        runTest {
+            val f = Fixture(this)
+            f.fake.updatePlayer("leader") { it.copy(groupMembers = listOf("leader", "speaker")) }
+            f.fake.updatePlayer("speaker") { it.copy(syncedTo = "leader") }
+            f.session.setSpeakerTarget("speaker")
+            tick(10)
+            f.fake.playMedia("leader", listOf("opensubsonic://track/song"), MaQueueOption.Replace)
+            val observer = observeIdleOutput(f)
+
+            tick(HOUR_MS)
+            assertEquals(emptyList<String>(), observer.released)
+            f.fake.pause("leader")
+            tick(HOUR_MS - 1)
+            assertEquals(emptyList<String>(), groupingCommands(f))
+
+            f.fake.resume("leader")
+            tick(1)
+            assertNull(observer.checkpoint)
+            f.fake.pause("leader")
+            f.fake.commands.clear()
+            tick(HOUR_MS - 1)
+            assertEquals(emptyList<String>(), groupingCommands(f))
+            tick(1)
+
+            assertEquals(listOf("players/cmd/set_members"), groupingCommands(f))
+            assertEquals(emptyList<String>(), observer.released)
+            assertEquals(
+                emptyList<String>(),
+                f.fake.commands.filter {
+                    it.startsWith("player_queues/pause ") ||
+                        it.startsWith("player_queues/play") || it.startsWith("player_queues/resume ")
+                },
+            )
+            f.fake.settleGroupChanges()
+            runCurrent()
+            assertEquals(listOf("speaker"), observer.released)
+            assertNull(
+                f.session.playerSnapshot.value["speaker"]
+                    ?.syncedTo,
+            )
+        }
+
+    @Test
+    fun rechecksAnExpiredCheckpointWhenTheCastConnectionReturns() =
+        runTest {
+            val f = Fixture(this)
+            f.session.setSpeakerTarget("speaker")
+            tick(10)
+            val firstObserver = observeIdleOutput(f)
+            tick(1_000)
+            val saved = checkNotNull(firstObserver.checkpoint)
+            firstObserver.job.cancel()
+            f.offline.value = true
+            tick(HOUR_MS)
+            val restartedObserver = observeIdleOutput(f, saved)
+            runCurrent()
+            assertEquals(emptyList<String>(), restartedObserver.released)
+            f.offline.value = false
+            tick(10)
+            assertEquals(listOf("speaker"), restartedObserver.released)
+        }
+
+    @Test
+    fun refusesToReleaseAnExpiredOutputIfMusicHasResumed() =
+        runTest {
+            val f = Fixture(this)
+            f.fake.updatePlayer("leader") { it.copy(groupMembers = listOf("leader", "speaker")) }
+            f.fake.updatePlayer("speaker") { it.copy(syncedTo = "leader") }
+            f.session.setSpeakerTarget("speaker")
+            tick(10)
+            val expired = CompletableDeferred<CastSession.IdleOutput>()
+            backgroundScope.launch {
+                expired.complete(f.session.idleOutputExpirations(MutableStateFlow("speaker"), { null }, { _, _ -> }).first())
+            }
+            tick(HOUR_MS)
+            f.fake.playMedia("leader", listOf("opensubsonic://track/song"), MaQueueOption.Replace)
+            runCurrent()
+
+            val released = mutableListOf<String>()
+            f.session.releaseIdleOutput(expired.await()) { released += "speaker" }
+
+            assertEquals(emptyList<String>(), released)
+            assertEquals(emptyList<String>(), groupingCommands(f))
+            assertEquals(MaPlaybackState.Playing, f.fake.queue("leader").state)
+        }
+
+    private class IdleObserver(
+        var checkpoint: Pair<String, Long>?,
+    ) {
+        val released = mutableListOf<String>()
+        lateinit var job: kotlinx.coroutines.Job
+    }
+
+    private fun TestScope.observeIdleOutput(
+        f: Fixture,
+        checkpoint: Pair<String, Long>? = null,
+    ): IdleObserver {
+        val observation = IdleObserver(checkpoint)
+        val speaker = MutableStateFlow<String?>("speaker")
+        observation.job =
+            backgroundScope.launch {
+                f.session
+                    .idleOutputExpirations(speaker, { observation.checkpoint }, { _, saved -> observation.checkpoint = saved })
+                    .collect { expired ->
+                        f.session.releaseIdleOutput(expired) {
+                            observation.released += expired.playerId
+                            speaker.value = null
+                        }
+                    }
+            }
+        return observation
+    }
+
+    @Test
     fun offlinePreventsColdStartConnectionAndClosesAnActiveSocket() =
         runTest {
             val f = Fixture(this)
@@ -80,7 +196,7 @@ class CastSessionTest {
             assertEquals(CastConnectionState.Connected, f.session.connection.value)
             f.offline.value = true
             runCurrent()
-            assertEquals(CastConnectionState.Off, f.session.connection.value)
+            assertEquals(CastConnectionState.Offline, f.session.connection.value)
             assertEquals(MaConnectionState.Disconnected(), f.fake.connection.value)
         }
 
@@ -172,6 +288,29 @@ class CastSessionTest {
             assertEquals(3, f.connects)
             assertEquals(3, f.fake.commands.count { it == "players/all" })
             assertEquals(3, f.fake.commands.count { it == "player_queues/get speaker" })
+        }
+
+    @Test
+    fun thePickerKeepsItsSpeakersThroughABriefReconnect() =
+        runTest {
+            val f = Fixture(this)
+            f.session.setSpeakerTarget("speaker")
+            tick(110)
+            val speakers = f.session.players.value
+            assertEquals(2, speakers.size)
+
+            val pendingPlayers = CompletableDeferred<Unit>()
+            f.playerRead = pendingPlayers
+            f.network.emit(true)
+            tick(150)
+            assertEquals(CastConnectionState.Connecting, f.session.connection.value)
+            assertEquals(emptyMap<String, MaPlayer>(), f.session.playerSnapshot.value)
+            assertEquals(speakers, f.session.players.value)
+
+            pendingPlayers.complete(Unit)
+            tick(100)
+            assertEquals(CastConnectionState.Connected, f.session.connection.value)
+            assertEquals(speakers, f.session.players.value)
         }
 
     @Test
@@ -448,9 +587,12 @@ class CastSessionTest {
             runCurrent()
             assertNull(nextTarget)
             assertEquals(GroupChange("leader"), f.session.groups.change.value)
+            f.fake.playMedia("leader", listOf("opensubsonic://track/old"), MaQueueOption.Replace)
             f.fake.settleGroupChanges()
             runCurrent()
             assertEquals("speaker", nextTarget)
+            assertEquals(MaPlaybackState.Paused, f.fake.queue("leader").state)
+            assertEquals(MaPlaybackState.Playing, f.fake.queue("speaker").state)
             assertEquals(
                 1,
                 f.session.queue.value
@@ -462,6 +604,7 @@ class CastSessionTest {
     fun waitsForFollowerToLeaveBeforeCompleting() =
         runTest {
             val f = startGrouping()
+            f.fake.playMedia("speaker", listOf("opensubsonic://track/old"), MaQueueOption.Replace)
             f.fake.setMembers("leader", add = listOf("speaker"))
             f.fake.settleGroupChanges()
             runCurrent()
@@ -469,9 +612,12 @@ class CastSessionTest {
             launch { f.session.setGrouped("leader", "speaker", false) { error("Leader stays selected") } }
             runCurrent()
             assertEquals(GroupChange("speaker"), f.session.groups.change.value)
+            assertEquals(MaPlaybackState.Playing, f.fake.queue("speaker").state)
             f.fake.settleGroupChanges()
             runCurrent()
             assertNull(f.session.groups.change.value)
+            assertEquals(MaPlaybackState.Paused, f.fake.queue("speaker").state)
+            assertEquals(MaPlaybackState.Playing, f.fake.queue("leader").state)
             assertNull(
                 f.session.playerSnapshot.value["speaker"]
                     ?.syncedTo,
@@ -548,6 +694,99 @@ class CastSessionTest {
                 f.session.playerSnapshot.value["speaker"]
                     ?.syncedTo,
             )
+        }
+
+    @Test
+    fun restoresPositionOnlyAfterTheJoinConfirmsAndTheSameTrackRestarts() =
+        runTest {
+            val f = startGrouping()
+            f.fake.seek("leader", 42)
+            runCurrent()
+            f.fake.commands.clear()
+
+            launch { f.session.setGrouped("leader", "speaker", true) {} }
+            runCurrent()
+            f.fake.seek("leader", 0)
+            runCurrent()
+            assertEquals(listOf("player_queues/seek leader 0"), f.fake.commands.filter { it.startsWith("player_queues/seek") })
+
+            f.fake.settleGroupChanges()
+            runCurrent()
+            assertEquals(42.0, f.fake.queue("leader").elapsedTime, 0.0)
+        }
+
+    @Test
+    fun doesNotSeekWhenTheGroupKeepsPlayingOrAdvancesToAnotherTrack() =
+        runTest {
+            val f = startGrouping()
+            f.fake.seek("leader", 42)
+            runCurrent()
+            launch { f.session.setGrouped("leader", "speaker", true) {} }
+            runCurrent()
+            f.fake.commands.clear()
+
+            f.fake.settleGroupChanges()
+            runCurrent()
+            assertEquals(emptyList<String>(), f.fake.commands.filter { it.startsWith("player_queues/seek") })
+
+            f.fake.addPlayer(MaPlayer("extra"))
+            f.fake.updatePlayer("leader") { it.copy(canGroupWith = it.canGroupWith + "extra") }
+            runCurrent()
+            launch { f.session.setGrouped("leader", "extra", true) {} }
+            runCurrent()
+            f.fake.playMedia("leader", listOf("opensubsonic://track/different"), MaQueueOption.Replace, null, null)
+            f.fake.settleGroupChanges()
+            runCurrent()
+            assertEquals(emptyList<String>(), f.fake.commands.filter { it.startsWith("player_queues/seek") })
+        }
+
+    @Test
+    fun hidesThePreviousOccurrenceDuringAQueueReplacementUntilTheNewTrackArrives() =
+        runTest {
+            val f = startGrouping()
+            val previous =
+                f.session.playbackQueue
+                    .first()
+                    ?.currentItem
+            checkNotNull(previous)
+            val accepted = CompletableDeferred<Unit>()
+            val ready = CompletableDeferred<Unit>()
+            launch {
+                f.session.commandQueue("leader", replacingQueue = true) { id, _ ->
+                    ready.complete(Unit)
+                    accepted.await()
+                    playMedia(id, listOf("opensubsonic://track/new"), MaQueueOption.Replace, null, null)
+                }
+            }
+            ready.await()
+            assertEquals(
+                previous,
+                f.session.queue.value
+                    ?.currentItem,
+            )
+            assertNull(f.session.playbackQueue.first())
+            accepted.complete(Unit)
+            runCurrent()
+            assertEquals(
+                "new",
+                f.session.playbackQueue
+                    .first()
+                    ?.currentItem
+                    ?.mediaItem
+                    ?.itemId,
+            )
+        }
+
+    @Test
+    fun showsThePreviousOccurrenceAgainIfReplacementFails() =
+        runTest {
+            val f = startGrouping()
+            val before = f.session.playbackQueue.first()
+            try {
+                f.session.commandQueue("leader", replacingQueue = true) { _, _ -> throw MusicAssistantException.Disconnected() }
+            } catch (_: MusicAssistantException.Disconnected) {
+                assertEquals(before, f.session.playbackQueue.first())
+            }
         }
 
     private suspend fun TestScope.startGrouping(): Fixture {
@@ -785,7 +1024,7 @@ class CastSessionTest {
                         },
                         { _, _ -> null },
                     ),
-                wallTimeMs = { 100_000 },
+                wallTimeMs = { 100_000 + scope.testScheduler.currentTime },
                 nowMs = { scope.testScheduler.currentTime },
                 access = access,
                 savePlay = { history += it },
@@ -795,5 +1034,6 @@ class CastSessionTest {
     private companion object {
         const val URL = "https://music.example.test"
         const val TOKEN = "test-token"
+        const val HOUR_MS = 3_600_000L
     }
 }

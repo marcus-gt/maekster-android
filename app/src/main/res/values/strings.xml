@@ -941,6 +941,9 @@
     <string name="cast_play_on">Play on</string>
     <string name="cast_this_phone">This phone</string>
     <string name="cast_phone_speaker">Phone speaker</string>
+    <string name="cast_offline">Casting is unavailable in offline mode</string>
+    <string name="cast_connecting">Connecting to Music Assistant…</string>
+    <string name="cast_selected_speaker_unavailable">Selected speaker is unavailable</string>
     <string name="cast_playing_on">Playing on %1$s</string>
     <string name="cast_speaker_playing">Playing</string>
     <string name="cast_speaker_playing_title">Playing · %1$s</string>
@@ -953,8 +956,6 @@
     <string name="cast_play_failed">Music Assistant couldn’t play on the speaker.</string>
     <string name="cast_play_on_phone">Play on this phone</string>
     <string name="cast_stop_casting">Stop casting</string>
-    <string name="cast_play_together">Play together</string>
-    <string name="cast_remove_group_leader">Remove %1$s from group</string>
     <string name="cast_group_timeout">Music Assistant couldn’t confirm the speaker group.</string>
     <string name="cast_group_recover">Ungroup %1$s</string>
     <string name="cast_group_updating">Updating %1$s</string>

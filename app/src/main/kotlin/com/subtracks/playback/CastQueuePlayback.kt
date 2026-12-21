@@ -83,7 +83,9 @@ internal class CastQueuePlayback(
         start: Long,
         position: Int,
     ) {
-        send(api, queueId, snapshot, start, snapshot.size, MaQueueOption.Replace)
+        if (!send(api, queueId, snapshot, start, snapshot.size, MaQueueOption.Replace)) {
+            throw MusicAssistantException.Protocol("The phone queue contains no playable tracks")
+        }
         api.seek(queueId, position)
     }
 
@@ -94,7 +96,8 @@ internal class CastQueuePlayback(
         from: Long,
         until: Long,
         firstOption: MaQueueOption,
-    ) {
+    ): Boolean {
+        var sent = false
         var position = from
         var option = firstOption
         while (position < until) {
@@ -103,9 +106,11 @@ internal class CastQueuePlayback(
             if (media.isNotEmpty()) {
                 api.playMedia(queueId, media, option, null, if (option == MaQueueOption.Replace) false else null)
                 option = MaQueueOption.Add
+                sent = true
             }
             position = end
         }
+        return sent
     }
 
     private fun trackUri(id: String) = "opensubsonic://track/$id"
