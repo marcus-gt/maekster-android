@@ -40,12 +40,13 @@ internal class AutoPlayRouter(
                 ?: return listOf(browseItem("setup", context.getString(R.string.auto_open_phone), browsable = false))
         if (parent == "home" || parent == "library") {
             val album = firstAlbum(source.id) ?: return emptyList()
-            return listOf(browseItem("album/${source.id}/${Uri.encode(album.id)}", album.name))
+            val art = album.coverArt?.let { AutoArtUris.cover(context, source.id, it) }
+            return listOf(browseItem("album/${source.id}/${Uri.encode(album.id)}", album.name, artwork = art))
         }
         val prefix = "album/${source.id}/"
         if (!parent.startsWith(prefix)) return emptyList()
         val albumId = Uri.decode(parent.removePrefix(prefix))
-        val tracks = tracks(source.id, albumId)
+        val tracks = tracks(source.id, albumId, context)
         if (tracks.isEmpty()) return emptyList()
         return listOf(browseItem("act/play/$parent", context.getString(R.string.controls_play), playable = true)) +
             tracks.map { it.item }
@@ -63,9 +64,11 @@ internal class AutoPlayRouter(
         val ordinal: Long,
     )
 
+    /** The album's rows; with a [context] they carry artwork for the car. */
     private suspend fun tracks(
         sourceId: Long,
         albumId: String,
+        context: Context? = null,
     ): List<Track> {
         val dao = db.queueDao()
         val rows = dao.albumSongs(sourceId, albumId, offset = 0, limit = 99)
@@ -74,7 +77,8 @@ internal class AutoPlayRouter(
             val song = row.song
             if (downloaded != null && song.id !in downloaded) return@mapIndexedNotNull null
             val id = "song/$sourceId/${Uri.encode(song.id)}/album/${Uri.encode(albumId)}/$index"
-            Track(browseItem(id, song.title, playable = true), index.toLong())
+            val art = context?.let { row.coverArt?.let { AutoArtUris.cover(context, sourceId, it) } }
+            Track(browseItem(id, song.title, playable = true, artwork = art), index.toLong())
         }
     }
 
@@ -137,6 +141,7 @@ internal fun browseItem(
     title: String,
     playable: Boolean = false,
     browsable: Boolean = !playable,
+    artwork: Uri? = null,
 ): MediaItem =
     MediaItem
         .Builder()
@@ -147,5 +152,6 @@ internal fun browseItem(
                 .setTitle(title)
                 .setIsBrowsable(browsable)
                 .setIsPlayable(playable)
+                .setArtworkUri(artwork)
                 .build(),
         ).build()

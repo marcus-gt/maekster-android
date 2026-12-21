@@ -74,7 +74,7 @@ class CastPlaybackServiceTest {
             val db = GlobalContext.get().get<SubtracksDatabase>()
             runBlocking {
                 db.sourcesDao().upsertSubsonicSource(SubsonicSource(1, "test", "", useTokenAuth = false))
-                db.libraryDao().upsertAlbums(listOf(Album(1, "a/b", null, "Record", "Artist", 1, null, null, null, null, 2)))
+                db.libraryDao().upsertAlbums(listOf(Album(1, "a/b", null, "Record", "Artist", 1, "cv/1", null, null, null, 2)))
                 db.libraryDao().upsertSongs(
                     listOf(
                         Song(1, "first", "a/b", null, "First", "Record", "Artist", 200, 1, 1, null),
@@ -91,6 +91,8 @@ class CastPlaybackServiceTest {
                 await { albums.isDone }
                 val album = requireNotNull(albums.get().value).single()
                 assertEquals("Record", album.mediaMetadata.title)
+                val cover = AutoArtUris.cover(service, 1, "cv/1")
+                assertEquals(cover, album.mediaMetadata.artworkUri)
                 val subscription = browser.subscribe(album.mediaId, null)
                 await { subscription.isDone }
                 assertEquals(0, subscription.get().resultCode)
@@ -98,6 +100,7 @@ class CastPlaybackServiceTest {
                 await { rows.isDone }
                 val tracks = requireNotNull(rows.get().value)
                 assertEquals(listOf("Play", "First", "Second"), tracks.map { it.mediaMetadata.title })
+                assertEquals(listOf(null, cover, cover), tracks.map { it.mediaMetadata.artworkUri })
                 assertFalse(playback.ready.value)
                 var transitions = 0
                 session.player.addListener(

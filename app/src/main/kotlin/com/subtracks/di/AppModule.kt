@@ -2,6 +2,7 @@ package com.subtracks.di
 
 import android.content.Context
 import android.os.Environment
+import coil3.SingletonImageLoader
 import com.subtracks.LauncherShortcutRunner
 import com.subtracks.R
 import com.subtracks.UiMessage
@@ -78,6 +79,7 @@ import com.subtracks.data.wrapped.ListenBrainzHistoryStore
 import com.subtracks.data.wrapped.WrappedHistory
 import com.subtracks.data.wrapped.WrappedListenMatcher
 import com.subtracks.log.Log
+import com.subtracks.playback.AutoArtwork
 import com.subtracks.playback.InstantMixPlayer
 import com.subtracks.playback.MediaSessionConnection
 import com.subtracks.playback.MoodRadioPlayer
@@ -213,6 +215,7 @@ fun appModule(
     }
     single { QueueRepository(get()) }
     single { ArtworkStore(downloadsRoot(context)) }
+    single { AutoArtwork(context.applicationContext, get(), get(), { SingletonImageLoader.get(context.applicationContext) }) }
     single<ArtworkFetcher> { OkHttpArtworkFetcher(get()) }
     single<DownloadEngine> { SystemDownloadEngine(context.applicationContext) }
     single {
