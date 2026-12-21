@@ -5583,16 +5583,16 @@ class PlaybackControllerTest {
 
         controller.playAlbum(1, "al1", 0)
         await {
-            controller.state.value.item
+            handle.playWhenReady && controller.state.value.item
                 ?.id == "s1"
         }
-        handle.advanceTo(handle.itemCount - 1)
+        runBlocking { withContext(dispatcher) { handle.advanceTo(handle.itemCount - 1) } }
         await {
             controller.state.value.item
                 ?.id == "s26"
         }
 
-        handle.finish()
+        runBlocking { withContext(dispatcher) { handle.finish() } }
 
         await {
             controller.state.value.item
