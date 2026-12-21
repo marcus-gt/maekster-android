@@ -23,8 +23,9 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
@@ -60,8 +61,8 @@ import org.koin.core.context.GlobalContext
 import java.io.File
 
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
     private var localPlayer: Player? = null
     private var remotePlayer: MusicAssistantPlayer? = null
     private var targetJob: Job? = null
@@ -82,8 +83,10 @@ class PlaybackService : MediaSessionService() {
     private val gainProcessor: ReplayGainProcessor = ReplayGainProcessor { replayGain.applyItem(it) }
     private val replayGain: ReplayGainController = ReplayGainController { gainProcessor.setLinearGain(it) }
 
-    private val starCallback =
-        object : MediaSession.Callback {
+    private fun libraryCallback(): MediaLibrarySession.Callback {
+        val koin = GlobalContext.get()
+        val router = AutoPlayRouter(koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
+        return object : AutoLibraryCallback(this, scope, router) {
             override fun onConnect(
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo,
@@ -112,6 +115,7 @@ class PlaybackService : MediaSessionService() {
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
         }
+    }
 
     @OptIn(UnstableApi::class, ExperimentalApi::class)
     override fun onCreate() {
@@ -191,8 +195,8 @@ class PlaybackService : MediaSessionService() {
             )
         artworkLoader = loader
         session =
-            MediaSession
-                .Builder(this, player)
+            MediaLibrarySession
+                .Builder(this, player, libraryCallback())
                 .setSessionActivity(
                     PendingIntent.getActivity(
                         this,
@@ -202,7 +206,6 @@ class PlaybackService : MediaSessionService() {
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                     ),
                 ).setBitmapLoader(loader)
-                .setCallback(starCallback)
                 .build()
                 .also(::addSession)
 
@@ -251,7 +254,7 @@ class PlaybackService : MediaSessionService() {
             }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (session == null || taskRemovalJob?.isActive == true) return

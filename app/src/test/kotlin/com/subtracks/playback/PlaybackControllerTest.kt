@@ -1674,6 +1674,63 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun aSessionAlbumUsesThePhoneQueueAndPublishesOneBoundedWindowWithoutPlaying() {
+        seedAlbum(60, 1)
+        runBlocking(dispatcher) {
+            controller.sessionAlbum(1, "al1", 30) { window ->
+                assertTrue(handle.items.isEmpty())
+                assertTrue(window.items.all { it.albumContext })
+                handle.setWindow(window.items, window.startIndex, window.startPositionMs)
+            }
+            assertEquals(30L, queues.cursor())
+            assertEquals(60L, queues.snapshot().size)
+            assertEquals(
+                "s31",
+                controller.state.value.item
+                    ?.id,
+            )
+            assertEquals(listOf("setWindow(size=51, start=25, position=0)"), handle.operations.filter { it.startsWith("setWindow") })
+            assertFalse(handle.operations.contains("play"))
+            assertFalse(handle.operations.contains("prepare"))
+            assertTrue(controller.ready.value)
+            assertTrue(runCatching { controller.sessionAlbum(2, "al1", 0) { error("stale source") } }.isFailure)
+            assertEquals(30L, queues.cursor())
+            assertEquals(
+                1L,
+                queues
+                    .snapshot()
+                    .entries
+                    .single()
+                    .entry.sourceId,
+            )
+        }
+    }
+
+    @Test
+    fun aColdSessionResumePublishesTheSavedOffsetOnceAndPhoneConnectDoesNotLoadAgain() {
+        seedAlbum(3, 1)
+        runBlocking(dispatcher) {
+            queues.replace(listOf(queues.albumEntry(1, "al1")))
+            queues.setCursor(1)
+            queues.setPosition(12_345L, "s2")
+            controller.sessionResume { window ->
+                assertTrue(handle.items.isEmpty())
+                handle.setWindow(window.items, window.startIndex, window.startPositionMs)
+            }
+            controller.connect()
+            assertEquals(
+                "s2",
+                controller.state.value.item
+                    ?.id,
+            )
+            assertEquals(12_345L, controller.positionMs.value)
+            assertEquals(12_345L, queues.cursorPositionMs())
+            assertEquals(1, handle.operations.count { it.startsWith("setWindow") })
+            assertFalse(handle.playWhenReady)
+        }
+    }
+
+    @Test
     fun playingAnAlbumLoadsAWindowAroundTheStart() {
         seedAlbum(60, sourceId = 1)
 

@@ -217,15 +217,7 @@ class Media3PlayerHandle(
             else -> reason.toString()
         }
 
-    private fun toMediaItem(item: QueueItem): MediaItem {
-        val quality = sourceRepository.quality.value
-        return queueMediaItem(
-            item = item,
-            local = downloads.localUri(item.id),
-            stream = sourceRepository.streamUri(item.id, item.durationMs, quality),
-            transcode = quality.transcodes,
-        )
-    }
+    private fun toMediaItem(item: QueueItem): MediaItem = item.toMediaItem(sourceRepository, downloads)
 
     private fun toQueueItem(mediaItem: MediaItem): QueueItem =
         QueueItem(
@@ -322,6 +314,19 @@ private fun Bundle.putGain(
 }
 
 private fun Bundle.gain(key: String): Float? = if (containsKey(key)) getFloat(key) else null
+
+internal fun QueueItem.toMediaItem(
+    sources: SourceRepository,
+    downloads: DownloadRepository,
+): MediaItem {
+    val quality = sources.quality.value
+    return queueMediaItem(
+        item = this,
+        local = downloads.localUri(id),
+        stream = sources.streamUri(id, durationMs, quality),
+        transcode = quality.transcodes,
+    )
+}
 
 internal fun queueMediaItem(
     item: QueueItem,

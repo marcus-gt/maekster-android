@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- AA-05: remove when voice search is implemented. AA-01 must not advertise an unsupported intent. -->
+    <issue id="MissingIntentFilterForMediaSearch" severity="ignore" />
+</lint>
