@@ -7,7 +7,7 @@ import org.junit.Test
 
 class LogRedactionTest {
     @After
-    fun forgetSecrets() = setRedactedSecrets(emptyList())
+    fun forgetSecrets() = clearRedactedSecrets()
 
     @Test
     fun subsonicCredentialsInUrlsAreRemoved() {
@@ -31,6 +31,14 @@ class LogRedactionTest {
     }
 
     @Test
+    fun aTokenFieldInAJsonMessageIsRemoved() {
+        assertEquals(
+            """{"command": "auth", "args": {"token": "REDACTED"}}""",
+            redactLogs("""{"command": "auth", "args": {"token": "eyJhbGciOi.J9.sig"}}"""),
+        )
+    }
+
+    @Test
     fun theActiveServersSecretsAreRemovedWhereverTheyAppear() {
         setRedactedSecrets(listOf("hunter22", "cf-secret-value", "abc"))
 
@@ -39,5 +47,18 @@ class LogRedactionTest {
         assertFalse(line.contains("hunter22"))
         assertFalse(line.contains("cf-secret-value"))
         assertEquals("too short to redact safely", "failed: unexpected header value REDACTED for REDACTED (abc)", line)
+    }
+
+    @Test
+    fun anotherGroupsSecretsAddToTheServersInsteadOfReplacingThem() {
+        setRedactedSecrets(listOf("hunter22"))
+        setRedactedSecrets(listOf("ma-token-1"), group = "musicassistant")
+
+        assertEquals("REDACTED REDACTED", redactLogs("hunter22 ma-token-1"))
+
+        setRedactedSecrets(listOf("ma-token-2"), group = "musicassistant")
+        setRedactedSecrets(listOf("hunter33"))
+
+        assertEquals("hunter22 ma-token-1 REDACTED REDACTED", redactLogs("hunter22 ma-token-1 hunter33 ma-token-2"))
     }
 }

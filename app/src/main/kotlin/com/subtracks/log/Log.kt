@@ -40,7 +40,13 @@ object Log {
     }
 
     /** The active server's secrets (password, header values), removed from every line written from now on. */
-    fun setSecrets(secrets: Collection<String>) = setRedactedSecrets(secrets)
+    fun setSecrets(secrets: Collection<String>) = setRedactedSecrets(secrets, SOURCE_SECRETS)
+
+    /** Secrets of another integration (such as a Music Assistant token); they replace only that [group]'s earlier ones. */
+    fun setSecrets(
+        group: String,
+        secrets: Collection<String>,
+    ) = setRedactedSecrets(secrets, group)
 
     fun v(
         tag: String,

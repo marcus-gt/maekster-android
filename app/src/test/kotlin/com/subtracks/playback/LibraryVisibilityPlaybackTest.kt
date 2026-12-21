@@ -82,6 +82,7 @@ class LibraryVisibilityPlaybackTest {
                 scope = repoScope,
             )
         queues = QueueRepository(db)
+        // Keep background download reconciliation out of these playback and DAO fixtures.
         downloads =
             DownloadRepository(
                 db,
@@ -91,7 +92,7 @@ class LibraryVisibilityPlaybackTest {
                 artworkStore = ArtworkStore(File(context.cacheDir, "art")),
                 artworkFetcher = { ByteArray(0) },
                 scope = repoScope,
-            ).also { it.start() }
+            )
         folders = MusicFolderRepository(db)
         handle = FakePlayerHandle()
         controller = newController(handle)

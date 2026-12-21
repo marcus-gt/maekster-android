@@ -40,6 +40,11 @@ import com.subtracks.data.mix.SimilarSongs
 import com.subtracks.data.mix.SmartShuffle
 import com.subtracks.data.model.DownloadList
 import com.subtracks.data.model.Song
+import com.subtracks.data.musicassistant.CastQueueMapper
+import com.subtracks.data.musicassistant.CastSession
+import com.subtracks.data.musicassistant.MusicAssistantConnectionAccess
+import com.subtracks.data.musicassistant.MusicAssistantSettingsRepository
+import com.subtracks.data.musicassistant.OkHttpMusicAssistantApi
 import com.subtracks.data.musicbrainz.FreshReleases
 import com.subtracks.data.musicbrainz.FreshReleasesRefresher
 import com.subtracks.data.musicbrainz.MusicBrainz
@@ -110,6 +115,7 @@ import com.subtracks.ui.settings.AddSourceViewModel
 import com.subtracks.ui.settings.AudioMuseSettingsViewModel
 import com.subtracks.ui.settings.CoilArtworkCache
 import com.subtracks.ui.settings.ListenBrainzSettingsViewModel
+import com.subtracks.ui.settings.MusicAssistantSettingsViewModel
 import com.subtracks.ui.settings.QuickPlaylistsSettingsViewModel
 import com.subtracks.ui.settings.SettingsViewModel
 import com.subtracks.ui.settings.StorageViewModel
@@ -241,6 +247,8 @@ fun appModule(
             networkAvailable = networkAvailable(context.applicationContext),
             networkAvailableNow = { isNetworkAvailable(context.applicationContext) },
             autoplayPreference = preferences.autoplaySimilar(),
+            castSession = get(),
+            castPreferences = preferences,
             autoplayFactory = { enabled ->
                 com.subtracks.playback.AutoplayRefill
                     .of(queues, dao, mix, enabled, sources::activeSourceIdOnce)
@@ -287,7 +295,9 @@ fun appModule(
             recordPlay = get<LibraryRepository>()::bumpPlayCounts,
             listens = get<ListenBrainzRepository>(),
         ).also {
-            it.attach(playback.state, playback.positionMs)
+            it.attach(playback.state, playback.positionMs) {
+                playback.target.value is com.subtracks.playback.PlaybackTarget.Speaker
+            }
         }
     }
     single { NowPlayingLauncher() }
@@ -680,6 +690,31 @@ fun appModule(
             },
         )
     }
+    single { MusicAssistantConnectionAccess() }
+    single {
+        val sources = get<SourceRepository>()
+        MusicAssistantSettingsRepository(get(), get(), sources::activeSourceIdOnce, get()) { OkHttpMusicAssistantApi() }
+    }
+    single {
+        val prefs = get<UserPreferences>()
+        val history = get<SubtracksDatabase>().playEventDao()
+        CastSession(
+            api = OkHttpMusicAssistantApi(),
+            settings = prefs.musicAssistant(),
+            activeSourceId = get<SourceRepository>().activeSourceId(),
+            offline = prefs.offlineMode(),
+            networkAvailable = networkAvailable(context.applicationContext),
+            decryptToken = get<CredentialStore>()::decrypt,
+            scope = get(named("playback")),
+            mapper =
+                CastQueueMapper(get<SubtracksDatabase>().queueDao()::visibleSongs) { sourceId, coverArt ->
+                    get<SourceRepository>().coverArtForSource(sourceId, coverArt)
+                },
+            access = get(),
+            savePlay = { event -> history.insert(event.copy(genre = history.firstGenre(event.sourceId, event.songId))) },
+        )
+    }
+    viewModel { MusicAssistantSettingsViewModel(get()) }
     viewModel { ListenBrainzSettingsViewModel(get()) }
     single { AudioMuseConfiguration(get<SubtracksDatabase>().audioMuseConfigDao(), get()) }
     // Denied until the active source and effective connectivity are known.

@@ -83,6 +83,35 @@ class ScrobblerTest {
     }
 
     @Test
+    fun castPlaybackDoesNotScrobbleOrRecordPlays() =
+        runTest {
+            val sink = RecordingSink()
+            val listens = RecordingListens(on = true)
+            val played = mutableListOf<String>()
+            val state = MutableStateFlow(PlaybackState())
+            val position = MutableStateFlow(0L)
+            Scrobbler(
+                sink = sink,
+                enabled = flowOf(true),
+                scope = testScope(),
+                recordPlay = { songId, _ -> played += songId },
+                listens = listens,
+            ).attach(state, position)
+
+            state.value =
+                PlaybackState(
+                    item = QueueItem("s1", "Title", "Artist", "Album", null, durationMs = 30_000),
+                    isPlaying = true,
+                    speakerName = "Test speaker",
+                )
+            for (tick in 1..30) position.value = tick * 500L
+
+            assertEquals(emptyList<Call>(), sink.calls)
+            assertEquals(emptyList<Call>(), listens.calls)
+            assertEquals(emptyList<String>(), played)
+        }
+
+    @Test
     fun listensGoToTheSecondSinkEvenWithServerScrobblingOff() =
         runTest {
             val sink = RecordingSink()

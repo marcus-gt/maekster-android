@@ -35,6 +35,8 @@ import com.subtracks.MainActivity
 import com.subtracks.R
 import com.subtracks.UserAgent
 import com.subtracks.data.db.SubtracksDatabase
+import com.subtracks.data.musicassistant.CastSession
+import com.subtracks.data.musicassistant.MusicAssistantException
 import com.subtracks.data.net.ServerHeaders
 import com.subtracks.data.prefs.UserPreferences
 import com.subtracks.data.repo.LibraryRepository
@@ -48,8 +50,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import org.koin.core.context.GlobalContext
 import java.io.File
@@ -57,6 +62,12 @@ import java.io.File
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var localPlayer: Player? = null
+    private var remotePlayer: MusicAssistantPlayer? = null
+    private var targetJob: Job? = null
+    private var taskRemovalJob: Job? = null
+    private var castStarJob: Job? = null
+    private var starSourceId: Long? = null
     private var artworkLoader: CoverArtBitmapLoader? = null
     private var historyTracker: PlaybackOccurrenceTracker? = null
     private var historySampling: Job? = null
@@ -116,18 +127,18 @@ class PlaybackService : MediaSessionService() {
                 .combine(preferences.replayGainPreampDb()) { mode, preamp -> ReplayGainSettings(mode, preamp) }
                 .collect(replayGain::setSettings)
         }
+        val attributes =
+            AudioAttributes
+                .Builder()
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .setUsage(C.USAGE_MEDIA)
+                .build()
         val exoPlayer =
             ExoPlayer
                 .Builder(this)
                 .setRenderersFactory(ReplayGainRenderersFactory(this, gainProcessor))
-                .setAudioAttributes(
-                    AudioAttributes
-                        .Builder()
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                        .setUsage(C.USAGE_MEDIA)
-                        .build(),
-                    true,
-                ).setHandleAudioBecomingNoisy(true)
+                .setAudioAttributes(attributes, true)
+                .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_LOCAL)
                 .setMediaSourceFactory(
                     DefaultMediaSourceFactory(this)
@@ -141,6 +152,8 @@ class PlaybackService : MediaSessionService() {
                         ),
                 ).build()
         val player = KnownDurationPlayer(exoPlayer)
+        localPlayer = player
+        phonePlayer = player
         val koin = GlobalContext.get()
         val history = PlaybackHistoryRecorder(koin.get<SubtracksDatabase>().playEventDao(), koin.get()).tracker
         historyTracker = history
@@ -151,7 +164,7 @@ class PlaybackService : MediaSessionService() {
                     mediaItem: MediaItem?,
                     reason: Int,
                 ) {
-                    observeStar(mediaItem?.mediaId)
+                    if (remotePlayer == null) observeStar(mediaItem?.mediaId)
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -191,47 +204,124 @@ class PlaybackService : MediaSessionService() {
                 ).setBitmapLoader(loader)
                 .setCallback(starCallback)
                 .build()
+                .also(::addSession)
+
+        val target = koin.get<PlaybackController>().target
+        val cast = koin.get<CastSession>()
+        targetJob =
+            scope.launch {
+                target.collect { selected ->
+                    when (selected) {
+                        PlaybackTarget.Phone -> {
+                            val remote = remotePlayer ?: return@collect
+                            session?.setPlayer(player)
+                            remote.release()
+                            remotePlayer = null
+                            exoPlayer.setAudioAttributes(attributes, true)
+                            observeStar(player.currentMediaItem?.mediaId)
+                        }
+
+                        is PlaybackTarget.Speaker -> {
+                            if (remotePlayer != null) return@collect
+                            exoPlayer.pause()
+                            exoPlayer.setAudioAttributes(attributes, false)
+                            val remote =
+                                MusicAssistantPlayer(
+                                    player.applicationLooper,
+                                    scope,
+                                    cast,
+                                    target,
+                                    getString(R.string.music_assistant_title),
+                                )
+                            remotePlayer = remote
+                            session?.setPlayer(remote)
+                            observeStar(null)
+                        }
+                    }
+                }
+            }
+        castStarJob =
+            scope.launch {
+                combine(target, cast.playerSnapshot, cast.queue, cast.currentItem) { selected, players, queue, item ->
+                    val activeQueue = players.castingQueue((selected as? PlaybackTarget.Speaker)?.playerId, queue)
+                    item?.takeIf { activeQueue?.currentItem?.queueItemId == it.queueItemId }?.let { it.sourceId to it.songId }
+                }.distinctUntilChanged().collect { item ->
+                    if (remotePlayer != null) observeStar(item?.second, item?.first)
+                }
+            }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
-    // Swiping the app away from recents closes it: playback pauses and the service stops, as in Spotify (D8).
-    // The queue and position stay saved, so the app or the Resume shortcut picks up from there.
-    // The app's own controller still binds the service, so stopSelf alone would leave it, and a paused media
-    // notification, alive. Releasing the session disconnects every controller; the app reconnects on its next start.
-    @OptIn(UnstableApi::class)
     override fun onTaskRemoved(rootIntent: Intent?) {
-        Log.i("playback", "task removed: pausing and stopping")
-        session?.player?.let { historyTracker?.sample(it) }
-        pauseAllPlayersAndStopSelf()
-        releaseSession()
+        if (session == null || taskRemovalJob?.isActive == true) return
+        taskRemovalJob =
+            scope.launch {
+                val koin = GlobalContext.get()
+                val stopMusic = koin.get<UserPreferences>().stopMusicOnSwipeAway().first()
+                val playback = koin.get<PlaybackController>()
+                val cast = koin.get<CastSession>()
+                val speaker = playback.target.value as? PlaybackTarget.Speaker
+                val phone = localPlayer
+                if (speaker == null && !stopMusic && phone?.playWhenReady == true &&
+                    (phone.playbackState == Player.STATE_READY || phone.playbackState == Player.STATE_BUFFERING)
+                ) {
+                    return@launch
+                }
+
+                try {
+                    if (speaker == null) {
+                        phone?.pause()
+                        playback.savePositionOnTaskRemoval()
+                    } else if (stopMusic) {
+                        withTimeoutOrNull(CAST_SWIPE_PAUSE_TIMEOUT_MS) {
+                            try {
+                                cast.commandQueue(speaker.playerId) { queueId, _ -> pause(queueId) }
+                            } catch (_: MusicAssistantException) {
+                                Log.w("playback", "could not pause speaker on task removal")
+                            }
+                        }
+                    }
+                } finally {
+                    cast.suspendUntilForeground()
+                    // The app's controller still binds the service. Releasing the session disconnects it.
+                    stopSelf()
+                    releaseSession()
+                }
+            }
     }
 
-    private fun observeStar(songId: String?) {
+    private fun observeStar(
+        songId: String?,
+        castSourceId: Long? = null,
+    ) {
         starJob?.cancel()
-        currentSongId = songId
+        currentSongId = null
+        starSourceId = castSourceId
         starred = false
+        session?.setMediaButtonPreferences(emptyList())
         val library = library ?: return
-        if (songId == null) {
-            session?.setMediaButtonPreferences(emptyList())
-            return
+        if (songId == null) return
+        if (castSourceId == null) {
+            currentSongId = songId
+            session?.setMediaButtonPreferences(listOf(starButton(false)))
         }
-        session?.setMediaButtonPreferences(listOf(starButton(false)))
         starJob =
             scope.launch {
-                val sourceId = sourceRepository?.activeSourceIdOnce() ?: return@launch
+                val sourceId = castSourceId ?: sourceRepository?.activeSourceIdOnce() ?: return@launch
                 library.song(sourceId, songId).collect { song ->
-                    if (currentSongId != songId) return@collect
+                    currentSongId = songId.takeIf { castSourceId == null || song != null }
                     starred = song?.starred != null
-                    session?.setMediaButtonPreferences(listOf(starButton(starred)))
+                    session?.setMediaButtonPreferences(
+                        if (currentSongId == null) emptyList() else listOf(starButton(starred)),
+                    )
                 }
             }
     }
 
     private fun toggleStar() {
         val songId = currentSongId ?: return
-        val library = library ?: return
-        library.toggleStar(StarType.Song, songId)
+        library?.toggleStar(StarType.Song, songId, expectedSourceId = starSourceId)
     }
 
     private fun starButton(isStarred: Boolean): CommandButton =
@@ -256,18 +346,32 @@ class PlaybackService : MediaSessionService() {
             }.build()
 
     private fun releaseSession() {
+        targetJob?.cancel()
+        castStarJob?.cancel()
+        starJob?.cancel()
         historySampling?.cancel()
-        session?.run {
+        if (phonePlayer === localPlayer) phonePlayer = null
+        session?.release()
+        session = null
+        remotePlayer?.release()
+        remotePlayer = null
+        localPlayer?.let { player ->
             historyTracker?.let {
                 it.sample(player)
                 it.finish()
                 player.removeListener(it)
             }
             player.release()
-            release()
         }
+        localPlayer = null
         historyTracker = null
-        session = null
+    }
+
+    companion object {
+        private const val CAST_SWIPE_PAUSE_TIMEOUT_MS = 1_000L
+
+        internal var phonePlayer: Player? = null
+            private set
     }
 
     override fun onDestroy() {

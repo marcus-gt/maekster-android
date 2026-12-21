@@ -27,6 +27,31 @@ Subtracks is a native Android client for Subsonic-compatible servers (Navidrome,
 
 Versions live in `gradle/libs.versions.toml`; check current releases before bumping (Koin 4.2.2, Navigation Compose 2.10.1, Paging 3.5.1, DataStore 1.2.1, Coil 3.6.3, Media3 1.11.1 at the time of writing).
 
+## Casting through Music Assistant (D22)
+
+Casting is off by default. Settings > Integrations > Music Assistant stores the WebSocket address and encrypted
+token for the active music server. The app uses the Music Assistant 2.10.16 protocol over OkHttp and talks to
+the configured Music Assistant instance, which controls BluOS. See the [protocol reference](references/music-assistant/CAST_API.md).
+
+- `PlaybackController` remains the UI entry point. It routes playback to the phone or a selected speaker. On a
+  speaker, Music Assistant owns the queue. The app maps queue items against the local library and pages the
+  queue from Music Assistant. Switching back to the phone pauses and reads the speaker queue. If the speaker
+  belongs to a group, hand-back detaches its members and waits for confirmation before resuming locally at the
+  mapped track and position. After 60 minutes of observed speaker inactivity, the app rechecks the selected
+  output with Music Assistant, dissolves its group and selects the phone. The existing phone queue stays paused.
+  A local idle checkpoint allows the check to continue after a lost connection or relaunch when the queue still
+  reports the same idle state.
+- The app-scoped `CastSession` owns the WebSocket, player snapshots, queue and interpolated position. After a
+  disconnect it authenticates again and reads a fresh player list and queue because events are not replayed.
+  It takes the queue ID from the selected player's latest group membership. Group changes wait for confirmation
+  from all affected players before another change can run.
+- `PlaybackService` swaps the player in its existing Media3 session while casting, so the notification, lock
+  screen, headset controls and volume keys use the selected speaker or group.
+- Connection loss, token rejection, speaker removal and offline mode are visible in Now Playing and the Play on
+  sheet while a speaker is selected. The phone stays paused until the user explicitly starts local playback.
+- Music Assistant handles server scrobbling. maekster records eligible observed cast plays only in local history.
+  Plays missed during a disconnect cannot be reconstructed.
+
 ## Source layout
 
 A single `app` module for now, so the data layer can settle before any module split. If the UI grows large, split `:core:data`, `:core:model` and `:feature:*`.

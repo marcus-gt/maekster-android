@@ -108,15 +108,43 @@ fun SongRow(
     // Shows a heart before the duration that toggles the song's favorite; called with the new value.
     onToggleFavorite: ((Boolean) -> Unit)? = null,
 ) {
+    TrackRow(
+        title = song.title,
+        artist = song.artistSubtitle(),
+        modifier = modifier,
+        artwork = coverArt?.let { { it(coverArtId, true) } },
+        artworkLabel = song.album ?: song.title,
+        isPlaying = isPlaying,
+        trackNumber = trackNumber,
+        trailingContent = {
+            if (download.showsIndicator()) DownloadBadge(download)
+            if (onToggleFavorite != null) FavoriteToggle(song, onToggleFavorite)
+            if (durationSeconds != null) TrackTime(durationSeconds)
+            trailingContent?.invoke()
+        },
+    )
+}
+
+@Composable
+internal fun TrackRow(
+    title: String,
+    artist: String?,
+    modifier: Modifier = Modifier,
+    artwork: (() -> CoverArtRef?)? = null,
+    artworkLabel: String = title,
+    isPlaying: Boolean = false,
+    trackNumber: Long? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+) {
     ListItem(
         modifier = modifier,
         leadingContent =
             when {
-                coverArt != null -> {
+                artwork != null -> {
                     {
                         CoverArtCell(
-                            ref = coverArt(coverArtId, true),
-                            name = song.album ?: song.title,
+                            ref = artwork(),
+                            name = artworkLabel,
                             isPlaying = isPlaying,
                         )
                     }
@@ -135,15 +163,12 @@ fun SongRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (download.showsIndicator()) DownloadBadge(download)
-                if (onToggleFavorite != null) FavoriteToggle(song, onToggleFavorite)
-                if (durationSeconds != null) TrackTime(durationSeconds)
                 trailingContent?.invoke()
             }
         },
         headlineContent = {
             Text(
-                text = song.title,
+                text = title,
                 color = if (isPlaying) MaterialTheme.colorScheme.primary else Color.Unspecified,
                 fontWeight = if (isPlaying) FontWeight.SemiBold else null,
                 maxLines = 1,
@@ -153,7 +178,7 @@ fun SongRow(
         },
         supportingContent = {
             Text(
-                text = song.artistSubtitle().orEmpty().ifEmpty { "\u00A0" },
+                text = artist.orEmpty().ifEmpty { "\u00A0" },
                 color = if (isPlaying) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

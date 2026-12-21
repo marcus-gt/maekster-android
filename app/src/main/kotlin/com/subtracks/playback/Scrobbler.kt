@@ -133,19 +133,24 @@ class Scrobbler(
     fun attach(
         state: StateFlow<PlaybackState>,
         positionMs: StateFlow<Long>,
+        isCasting: () -> Boolean = { state.value.speakerName != null },
     ) {
         val targets = combine(enabled, listens?.active ?: flowOf(false), ::Targets)
         scope.launch {
             combine(state, positionMs, targets, ::Triple)
                 .collect { (current, position, to) ->
                     // The play policy runs while anything wants listens; each event goes only where enabled.
-                    if (!to.server && !to.listens) {
+                    if (current.speakerName != null || isCasting() || (!to.server && !to.listens)) {
                         policy.reset()
                         return@collect
                     }
                     val durationMs = current.item?.durationMs?.takeIf { it > 0 } ?: current.durationMs
                     val event = policy.advance(current.item, durationMs, current.isPlaying, position) ?: return@collect
-                    scope.launch { submitLock.withLock { submit(event, to) } }
+                    scope.launch {
+                        submitLock.withLock {
+                            if (!isCasting()) submit(event, to)
+                        }
+                    }
                 }
         }
     }

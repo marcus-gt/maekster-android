@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,7 +77,8 @@ fun MiniPlayer(
     onExpandDrag: (Float) -> Unit = {},
     onExpandRelease: (Float) -> Unit = {},
 ) {
-    val item = state.item ?: return
+    val item = state.item
+    if (item == null && state.speakerName == null) return
     var dragUpPx by remember { mutableFloatStateOf(0f) }
     val progress = if (state.durationMs > 0) (positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
     val progressInsetDp by animateDpAsState(
@@ -142,27 +144,46 @@ fun MiniPlayer(
                 ) {
                     CoverArt(
                         ref = coverArt,
-                        name = item.title,
+                        name = item?.title.orEmpty(),
                         modifier = Modifier.size(48.dp).clip(RoundedCornerShape(6.dp)),
                     )
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = item.title,
+                            text = item?.title ?: stringResource(R.string.cast_speaker_idle),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             modifier = Modifier.basicMarquee(),
                         )
                         Text(
-                            text = artistSubtitle(item.artist, item.artists) ?: item.album.orEmpty(),
+                            text = item?.let { artistSubtitle(it.artist, it.artists) ?: it.album.orEmpty() }.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             modifier = Modifier.basicMarquee(),
                         )
+                        state.speakerName?.let { speaker ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Speaker,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    speaker,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onPlayPause, modifier = Modifier.size(48.dp)) {
+                        IconButton(onClick = onPlayPause, enabled = item != null, modifier = Modifier.size(48.dp)) {
                             if (state.waiting != null || (state.isBuffering && state.isPlaying)) {
                                 CircularProgressIndicator(
                                     color = MaterialTheme.colorScheme.onSurface,

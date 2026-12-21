@@ -710,10 +710,12 @@ class LibraryRepository(
     fun toggleStar(
         type: StarType,
         id: String,
+        expectedSourceId: Long? = null,
     ) {
         scope.launch {
             starLock.withLock {
                 val sourceId = sourceRepository.activeSourceIdOnce() ?: return@withLock
+                if (expectedSourceId != null && expectedSourceId != sourceId) return@withLock
                 setStarLocked(type, id, starredValue(sourceId, type, id) == null)
             }
         }

@@ -9,6 +9,13 @@ import com.subtracks.data.model.AudioEncoding
 import com.subtracks.data.model.CoverArtRef
 import com.subtracks.data.model.QueueEntry
 import com.subtracks.data.model.QueueKind
+import com.subtracks.data.musicassistant.CastConnectionState
+import com.subtracks.data.musicassistant.CastSession
+import com.subtracks.data.musicassistant.MaPlayerQueue
+import com.subtracks.data.musicassistant.MaRepeatMode
+import com.subtracks.data.musicassistant.MusicAssistantApi
+import com.subtracks.data.musicassistant.MusicAssistantException
+import com.subtracks.data.prefs.UserPreferences
 import com.subtracks.data.repo.DownloadRepository
 import com.subtracks.data.repo.QueueRepository
 import com.subtracks.data.repo.QueueSnapshot
@@ -25,12 +32,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -83,6 +94,7 @@ data class PlaybackState(
     val waiting: PlaybackWaiting? = null,
     /** The current song was appended by autoplay after the original queue ran out. */
     val generated: Boolean = false,
+    val speakerName: String? = null,
 )
 
 /** What the queue is playing from; [similar] when autoplay has taken over from a source that ended. */
@@ -177,18 +189,367 @@ class PlaybackController(
     private val autoplayPreference: Flow<Boolean>? = null,
     /** More songs from the server's Queue Builder picks: (sourceId, songs to skip, count, downloads only). */
     private val builtQueueRefill: (suspend (Long, Set<String>, Int, Boolean) -> List<String>)? = null,
+    val castSession: CastSession? = null,
+    private val castPreferences: UserPreferences? = null,
 ) {
+    private val castQueuePlayback = CastQueuePlayback(queueRepository)
     private val _state = MutableStateFlow(PlaybackState())
-    val state: StateFlow<PlaybackState> = _state
-
     private val _positionMs = MutableStateFlow(0L)
-    val positionMs: StateFlow<Long> = _positionMs
+    private val selectedTarget = MutableStateFlow<PlaybackTarget>(PlaybackTarget.Phone)
+    val target = selectedTarget.asStateFlow()
+    internal val speakerControls = castSession?.speakerControls
+    private val casting get() = target.value is PlaybackTarget.Speaker
+    private var restoreSpeakerJob: Job? = null
+    private val displayedPosition = MutableStateFlow(0L)
+
+    val state: StateFlow<PlaybackState> =
+        castSession?.let { session ->
+            combine(
+                _state,
+                target,
+                session.playerSnapshot,
+                session.playbackQueue,
+                session.currentItem,
+            ) { local, selected, players, queue, item ->
+                when (selected) {
+                    PlaybackTarget.Phone -> {
+                        local
+                    }
+
+                    is PlaybackTarget.Speaker -> {
+                        castPlaybackState(
+                            selected,
+                            players,
+                            queue,
+                            item,
+                        )
+                    }
+                }
+            }.stateIn(scope, SharingStarted.Eagerly, PlaybackState())
+        } ?: _state
+
+    val positionMs: StateFlow<Long> = if (castSession == null) _positionMs else displayedPosition.asStateFlow()
+
+    val castEnabled: StateFlow<Boolean> =
+        castPreferences?.let { preferences ->
+            combine(preferences.musicAssistant(), sourceRepository.activeSourceId()) { settings, source ->
+                settings.enabled && source != null && source == settings.sourceId
+            }.stateIn(scope, SharingStarted.Eagerly, false)
+        } ?: MutableStateFlow(false)
+
+    fun selectPlaybackTarget(
+        target: PlaybackTarget,
+        moveGroupMembers: Boolean = false,
+    ): Job? {
+        if (target is PlaybackTarget.Speaker && (!castEnabled.value || castSession?.groups?.change?.value != null)) return null
+        restoreSpeakerJob?.cancel()
+        return scope.launch {
+            startLock.withLock {
+                if (target == PlaybackTarget.Phone && casting) {
+                    leaveSpeaker(resumeOnPhone = true)
+                } else if (target is PlaybackTarget.Speaker && casting) {
+                    moveCastPlayback(target, moveGroupMembers)
+                } else {
+                    if (target is PlaybackTarget.Speaker && (!castEnabled.value || !activateSpeakerFromPhone(target))) return@withLock
+                    applyTarget(target)
+                    castPreferences?.setMusicAssistantSpeaker((target as? PlaybackTarget.Speaker)?.playerId)
+                }
+            }
+        }
+    }
+
+    internal fun setSpeakerGrouped(
+        speakerId: String,
+        grouped: Boolean,
+    ) {
+        val selected = target.value as? PlaybackTarget.Speaker ?: return
+        val session = castSession ?: return
+        scope.launch {
+            try {
+                session.setGrouped(selected.playerId, speakerId, grouped) { id ->
+                    applyTarget(PlaybackTarget.Speaker(id))
+                    castPreferences?.setMusicAssistantSpeaker(id)
+                }
+            } catch (_: MusicAssistantException) {
+                showMessage(UiMessage(R.string.cast_group_failed))
+            }
+        }
+    }
+
+    internal fun recoverSpeakerGroup(speakerId: String) {
+        scope.launch {
+            try {
+                castSession?.recoverGroup(speakerId)
+            } catch (_: MusicAssistantException) {
+                showMessage(UiMessage(R.string.cast_group_failed))
+            }
+        }
+    }
+
+    private suspend fun moveCastPlayback(
+        destination: PlaybackTarget.Speaker,
+        moveGroupMembers: Boolean,
+    ) {
+        val source = target.value as? PlaybackTarget.Speaker ?: return
+        if (source == destination || !castEnabled.value) return
+        val session = castSession ?: return
+        val preferredLeader = session.preferredGroupLeader.first()
+        try {
+            session.moveQueue(source.playerId, destination.playerId, moveGroupMembers, preferredLeader) {
+                applyTarget(destination)
+                castPreferences?.setMusicAssistantSpeaker(destination.playerId)
+            }
+        } catch (_: MusicAssistantException) {
+            showMessage(UiMessage(R.string.cast_move_failed))
+        }
+    }
+
+    private suspend fun activateSpeakerFromPhone(speaker: PlaybackTarget.Speaker): Boolean {
+        val session = castSession ?: return false
+        session.setSpeakerTarget(speaker.playerId)
+        return try {
+            val connected =
+                withTimeoutOrNull(CAST_CONNECT_TIMEOUT_MS) {
+                    session.connection.first { it != CastConnectionState.Off && it != CastConnectionState.Connecting }
+                }
+            if (connected != CastConnectionState.Connected) throw MusicAssistantException.Disconnected()
+            val handle = player?.takeIf { it.playWhenReady && !it.isEnded }
+            if (handle == null) {
+                session.quietSpeakerQueue(speaker.playerId)
+            } else {
+                val localQueue = snapshot ?: throw MusicAssistantException.Protocol("The phone queue is not ready")
+                val index = currentPosition() ?: throw MusicAssistantException.Protocol("The phone has no current track")
+                val position = handle.currentPositionMs.castSeconds()
+                session.commandQueue(speaker.playerId, replacingQueue = true) { queueId, _ ->
+                    castQueuePlayback.transferFromPhone(this, queueId, localQueue, index, position)
+                }
+            }
+            true
+        } catch (_: MusicAssistantException) {
+            session.setSpeakerTarget(null)
+            showMessage(UiMessage(R.string.cast_play_failed))
+            false
+        }
+    }
+
+    fun stopCasting() {
+        scope.launch { startLock.withLock { leaveSpeaker(resumeOnPhone = false) } }
+    }
+
+    private suspend fun leaveSpeaker(resumeOnPhone: Boolean) {
+        val speaker = target.value as? PlaybackTarget.Speaker ?: return
+        val session = castSession ?: return
+        val sourceId = sourceRepository.activeSourceIdOnce() ?: return
+        var resume = false
+        try {
+            if (resumeOnPhone) {
+                session.handBackQueue(speaker.playerId, sourceId) { imported ->
+                    if (sourceRepository.activeSourceIdOnce() != sourceId) throw MusicAssistantException.Disconnected()
+                    if (imported.songIds.isNotEmpty()) {
+                        queueRepository.replaceWithSpeakerQueue(sourceId, imported.songIds, imported.cursor, imported.positionMs)
+                        resume = true
+                    }
+                    if (imported.skipped > 0) {
+                        showMessage(
+                            UiMessage(
+                                args = listOf(imported.skipped),
+                                pluralsId = R.plurals.cast_missing_on_phone,
+                                quantity = imported.skipped,
+                            ),
+                        )
+                    }
+                    applyTarget(PlaybackTarget.Phone, restorePhone = !resume)
+                }
+            } else {
+                session.commandQueue(speaker.playerId) { queueId, _ ->
+                    pause(queueId)
+                    applyTarget(PlaybackTarget.Phone)
+                }
+            }
+        } catch (_: MusicAssistantException) {
+            showMessage(UiMessage(R.string.cast_transport_failed))
+            return
+        }
+        if (casting) return
+        castPreferences?.setMusicAssistantSpeaker(null)
+        if (resume) {
+            playbackCommandVersion++
+            if (player == null) {
+                handBackPlaybackIntent = playbackCommandVersion
+                connect()
+            } else {
+                restoreLocked(autoplay = true)
+            }
+        }
+    }
+
+    private fun applyTarget(
+        target: PlaybackTarget,
+        restorePhone: Boolean = true,
+    ) {
+        val previous = selectedTarget.value
+        val speaker = target as? PlaybackTarget.Speaker
+        selectedTarget.value = target
+        castSession?.setSpeakerTarget(speaker?.playerId)
+        if (speaker != null && previous == PlaybackTarget.Phone) {
+            savePosition()
+            stopPositionTicker()
+            windowJob?.cancel()
+            autoplayJob?.cancel()
+            networkRetry = null
+            player?.pause()
+        } else if (speaker == null && previous != PlaybackTarget.Phone && restorePhone) {
+            if (snapshot == null && player != null) scope.launch { restore() } else refresh()
+        }
+    }
+
+    private fun observeCastSession(
+        session: CastSession,
+        preferences: UserPreferences,
+    ) {
+        scope.launch {
+            combine(_positionMs, target) { local, selected -> local to selected }
+                .collectLatest { (local, selected) ->
+                    if (selected == PlaybackTarget.Phone) {
+                        displayedPosition.value = local
+                    } else {
+                        while (true) {
+                            displayedPosition.value = if (state.value.item == null) 0L else session.positionMs()
+                            delay(POSITION_TICK_MS)
+                        }
+                    }
+                }
+        }
+        scope.launch {
+            val selectedSpeaker =
+                combine(target, preferences.musicAssistantSpeaker()) { selected, saved ->
+                    (selected as? PlaybackTarget.Speaker)?.playerId?.takeIf { it == saved }
+                }
+            session
+                .idleOutputExpirations(selectedSpeaker, preferences::musicAssistantIdle, preferences::setMusicAssistantIdle)
+                .collect { expired ->
+                    startLock.withLock {
+                        if (target.value != PlaybackTarget.Speaker(expired.playerId) || !castEnabled.value) return@withLock
+                        try {
+                            session.releaseIdleOutput(expired) {
+                                preferences.setMusicAssistantSpeaker(null)
+                                handBackPlaybackIntent = null
+                                applyTarget(PlaybackTarget.Phone)
+                            }
+                        } catch (_: MusicAssistantException) {
+                            // Keep the current output and check again when the session can read its queue.
+                        }
+                    }
+                }
+        }
+        restoreSpeakerJob =
+            scope.launch {
+                val id = preferences.musicAssistantSpeaker().first() ?: return@launch
+                val settings = preferences.musicAssistant().first()
+                if (!settings.enabled || settings.sourceId != sourceRepository.activeSourceId().first { it != null }) return@launch
+                val hasIdleCheckpoint = preferences.musicAssistantIdle(id) != null
+                session.setSpeakerTarget(id)
+                val queue =
+                    combine(session.connection, session.playerSnapshot, session.queue) { connection, players, queue ->
+                        when {
+                            connection != CastConnectionState.Connected -> {
+                                null
+                            }
+
+                            queue != null -> {
+                                val grouped = players[queue.queueId]?.groupMembers.orEmpty().any { it != queue.queueId }
+                                queue.items > 0 || (grouped && hasIdleCheckpoint)
+                            }
+
+                            id !in players -> {
+                                false
+                            }
+
+                            else -> {
+                                null
+                            }
+                        }
+                    }.first { it != null }
+                startLock.withLock {
+                    if (queue == true && castEnabled.value) {
+                        applyTarget(PlaybackTarget.Speaker(id))
+                    } else {
+                        session.setSpeakerTarget(null)
+                        preferences.setMusicAssistantSpeaker(null)
+                    }
+                }
+            }
+        scope.launch {
+            // Ignore the initial false before the saved settings and active source have loaded.
+            combine(preferences.musicAssistant(), sourceRepository.activeSourceId()) { settings, source ->
+                settings.enabled && (source == null || settings.sourceId == source)
+            }.collect { enabled ->
+                if (!enabled) {
+                    restoreSpeakerJob?.cancel()
+                    startLock.withLock { applyTarget(PlaybackTarget.Phone) }
+                }
+            }
+        }
+    }
+
+    private fun dispatchCastCommand(command: suspend MusicAssistantApi.(String, MaPlayerQueue?) -> Unit): Boolean {
+        val speaker = target.value as? PlaybackTarget.Speaker ?: return false
+        scope.launch {
+            try {
+                castSession?.commandQueue(speaker.playerId, command = command)
+            } catch (_: MusicAssistantException) {
+                showMessage(UiMessage(R.string.cast_transport_failed))
+            }
+        }
+        return true
+    }
+
+    private suspend fun playOnSpeaker(
+        entries: List<QueueEntry>,
+        fallback: () -> Unit,
+        replacingQueue: Boolean = true,
+        command: suspend MusicAssistantApi.(String, MaPlayerQueue?) -> Unit,
+    ) {
+        val speaker = target.value as? PlaybackTarget.Speaker ?: return
+        val session = castSession ?: return
+        try {
+            val sourceId = sourceRepository.activeSourceIdOnce()
+            if (entries.any { it.sourceId != sourceId }) throw MusicAssistantException.Disconnected()
+            session.commandQueue(speaker.playerId, replacingQueue, command)
+        } catch (_: MusicAssistantException) {
+            showMessage(
+                UiMessage(
+                    R.string.cast_play_failed,
+                    actionLabel = R.string.cast_play_on_phone,
+                    onAction = {
+                        scope.launch {
+                            val switched =
+                                startLock.withLock {
+                                    if (target.value != speaker) return@withLock false
+                                    applyTarget(PlaybackTarget.Phone)
+                                    castPreferences?.setMusicAssistantSpeaker(null)
+                                    true
+                                }
+                            if (switched) fallback()
+                        }
+                    },
+                ),
+            )
+        }
+    }
+
+    private fun Long.castSeconds(): Int = (this / 1_000).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+
+    fun playCastItem(queueItemId: String) {
+        dispatchCastCommand { queueId, _ -> playItem(queueId, queueItemId) }
+    }
 
     fun currentAudioEncoding(): AudioEncoding? = player?.audioEncoding
 
     private var player: PlayerHandle? = null
     private var connecting = false
     private var pendingPlay: PendingPlay? = null
+    private var handBackPlaybackIntent: Long? = null
     private var networkRetry: NetworkRetry? = null
     private var playbackIntentVersion = 0L
     private var playbackCommandVersion = 0L
@@ -249,6 +610,7 @@ class PlaybackController(
     private var windowFiltered = false
 
     init {
+        if (castSession != null && castPreferences != null) observeCastSession(castSession, castPreferences)
         scope.launch { autoplayPreference?.distinctUntilChanged()?.collect { setAutoplaySimilar(it) } }
         scope.launch {
             combine(sourceRepository.offline, networkAvailable) { manual, available -> manual to available }
@@ -517,7 +879,7 @@ class PlaybackController(
         entries: List<QueueEntry>,
         origin: QueueEntry? = null,
     ) {
-        if (player == null) {
+        if (player == null && !casting) {
             pendingShuffle = PendingShuffle(entries, origin)
             connect()
             return
@@ -529,6 +891,12 @@ class PlaybackController(
         entries: List<QueueEntry>,
         origin: QueueEntry? = null,
     ) = startLock.withLock {
+        if (casting) {
+            playOnSpeaker(entries, fallback = { shufflePlay(entries, origin) }) { queueId, _ ->
+                castQueuePlayback.start(this, queueId, entries, startPosition = -1, shuffle = true)
+            }
+            return@withLock
+        }
         if (!canStartLibraryEntry(entries.singleOrNull())) return@withLock
         val entry = entries.first()
         windowJob?.cancel()
@@ -581,6 +949,7 @@ class PlaybackController(
     }
 
     fun playAt(position: Long) {
+        if (casting) return
         playbackCommandVersion++
         scope.launch {
             startLock.withLock {
@@ -619,6 +988,7 @@ class PlaybackController(
 
     suspend fun removeAt(position: Long) =
         startLock.withLock {
+            if (casting) return@withLock
             val snapshot = snapshot ?: return@withLock
             if (position !in 0 until snapshot.size) return@withLock
             val player = player ?: return@withLock
@@ -734,6 +1104,7 @@ class PlaybackController(
         from: Long,
         to: Long,
     ) = startLock.withLock {
+        if (casting) return@withLock
         if (from == to) return@withLock
         val snapshot = snapshot ?: return@withLock
         if (from !in 0 until snapshot.size || to !in 0 until snapshot.size) return@withLock
@@ -819,6 +1190,7 @@ class PlaybackController(
 
     suspend fun undo() =
         startLock.withLock {
+            if (casting) return@withLock
             val undo = lastEdit ?: return@withLock
             val player = player ?: return@withLock
             val playing = player.playWhenReady
@@ -930,6 +1302,7 @@ class PlaybackController(
      * when needed, and never replaces or extends the queue. False when there is nothing to resume.
      */
     suspend fun resume(): Boolean {
+        if (casting) return false
         connect()
         if (withTimeoutOrNull(RESUME_CONNECT_TIMEOUT_MS) { connected.first { it } } == null) {
             Log.i("playback", "resume: no player connected")
@@ -946,6 +1319,7 @@ class PlaybackController(
     }
 
     fun togglePlayPause() {
+        if (dispatchCastCommand { queueId, _ -> playPause(queueId) }) return
         playbackCommandVersion++
         playbackIntentVersion++
         unplayableRun = 0
@@ -974,6 +1348,7 @@ class PlaybackController(
     }
 
     fun next() {
+        if (dispatchCastCommand { queueId, _ -> next(queueId) }) return
         playbackCommandVersion++
         unplayableRun = 0
         advance()
@@ -1052,6 +1427,7 @@ class PlaybackController(
 
     suspend fun clearUpcoming(): Boolean =
         startLock.withLock {
+            if (casting) return@withLock false
             val snapshot = snapshot ?: return@withLock false
             val player = player ?: return@withLock false
             val current = currentPosition() ?: return@withLock false
@@ -1080,6 +1456,7 @@ class PlaybackController(
         }
 
     fun clearUpNext() {
+        if (casting) return
         scope.launch {
             startLock.withLock {
                 val snapshot = snapshot ?: return@withLock
@@ -1120,6 +1497,7 @@ class PlaybackController(
     }
 
     fun previous() {
+        if (dispatchCastCommand { queueId, _ -> previous(queueId) }) return
         playbackCommandVersion++
         unplayableRun = 0
         val player = player ?: return
@@ -1158,6 +1536,7 @@ class PlaybackController(
     }
 
     fun previousTrack() {
+        if (dispatchCastCommand { queueId, _ -> previous(queueId) }) return
         playbackCommandVersion++
         val snapshot = snapshot ?: return
         if (snapshot.size == 0L) return
@@ -1201,6 +1580,12 @@ class PlaybackController(
         entry: QueueEntry,
         playNext: Boolean,
     ) = startLock.withLock {
+        if (casting) {
+            playOnSpeaker(listOf(entry), fallback = { playContext(entry, 0) }, replacingQueue = false) { queueId, _ ->
+                castQueuePlayback.enqueue(this, queueId, entry, playNext)
+            }
+            return@withLock
+        }
         val snapshot = snapshot ?: return@withLock
         val player = player ?: return@withLock
         if (snapshot.size == 0L) return@withLock
@@ -1291,6 +1676,18 @@ class PlaybackController(
     }
 
     fun cycleRepeat() {
+        if (dispatchCastCommand { queueId, queue ->
+                val next =
+                    when (queue?.repeatMode ?: throw MusicAssistantException.Disconnected()) {
+                        MaRepeatMode.Off, MaRepeatMode.Unknown -> MaRepeatMode.All
+                        MaRepeatMode.All -> MaRepeatMode.One
+                        MaRepeatMode.One -> MaRepeatMode.Off
+                    }
+                setRepeat(queueId, next)
+            }
+        ) {
+            return
+        }
         playbackIntentVersion++
         autoplayAttempt = null
         val next =
@@ -1313,6 +1710,12 @@ class PlaybackController(
     }
 
     fun toggleShuffle() {
+        if (dispatchCastCommand { queueId, queue ->
+                setShuffle(queueId, !(queue ?: throw MusicAssistantException.Disconnected()).shuffleEnabled)
+            }
+        ) {
+            return
+        }
         playbackIntentVersion++
         autoplayAttempt = null
         autoplayJob?.cancel()
@@ -1356,6 +1759,7 @@ class PlaybackController(
     }
 
     fun seekTo(positionMs: Long) {
+        if (dispatchCastCommand { queueId, _ -> seek(queueId, positionMs.castSeconds()) }) return
         autoplayJob?.cancel()
         playbackIntentVersion++
         networkRetry = null
@@ -1368,9 +1772,15 @@ class PlaybackController(
     fun coverArt(
         item: QueueItem?,
         thumbnail: Boolean = false,
-    ): CoverArtRef? = sourceRepository.coverArt(item?.coverArtId, thumbnail)
+    ): CoverArtRef? =
+        if (casting) {
+            item?.sourceId?.let { sourceRepository.coverArtForSource(it, item.coverArtId, thumbnail) }
+        } else {
+            sourceRepository.coverArt(item?.coverArtId, thumbnail)
+        }
 
     suspend fun upcomingItem(): QueueItem? {
+        if (casting) return null
         var current: QueueSnapshot? = null
         var position: Long? = null
         var isOffline = false
@@ -1394,6 +1804,7 @@ class PlaybackController(
     }
 
     suspend fun previousItem(): QueueItem? {
+        if (casting) return null
         var current: QueueSnapshot? = null
         var position: Long? = null
         var isOffline = false
@@ -1427,7 +1838,7 @@ class PlaybackController(
     ) {
         playbackCommandVersion++
         unplayableRun = 0
-        if (player == null) {
+        if (player == null && !casting) {
             pendingPlay = PendingPlay(entries, startPosition, disableShuffle, origin, sourceLabel)
             connect()
             return
@@ -1442,6 +1853,12 @@ class PlaybackController(
         origin: QueueEntry? = null,
         sourceLabel: String? = null,
     ) = startLock.withLock {
+        if (casting) {
+            playOnSpeaker(entries, fallback = { play(entries, startPosition, disableShuffle, origin, sourceLabel) }) { queueId, queue ->
+                castQueuePlayback.start(this, queueId, entries, startPosition, shuffle = !disableShuffle && queue?.shuffleEnabled == true)
+            }
+            return@withLock
+        }
         if (!canStartLibraryEntry(entries.singleOrNull())) return@withLock
         windowJob?.cancel()
         windowStart = 0
@@ -1480,81 +1897,88 @@ class PlaybackController(
 
     private suspend fun restore() =
         startLock.withLock {
-            autoplayPreference?.first()?.let { autoplayEnabled = it }
-            windowJob?.cancel()
-            windowStart = 0
-            windowEnd = -1
-            endedHandled = false
-            val modes = queueRepository.modes()
-            shuffleEnabled = modes.shuffle
-            repeatMode = modes.repeat.toRepeatMode()
-            player?.setRepeatOne(repeatMode == RepeatMode.One)
-            // A song left to finish after its library was hidden is not resumed.
-            queueRepository.dropFinishing()
-            var snapshot = queueRepository.snapshot()
-            if (shuffleEnabled && !snapshot.shuffled && snapshot.contextSize > 0L) {
-                val start = snapshot.anchorContextPlay(queueRepository.cursor()).coerceIn(0, snapshot.contextSize - 1)
-                val flat = snapshot.flatContext(start) ?: start
-                queueRepository.setShuffle(pinnedSeed(snapshot.contextSize, flat))
-                queueRepository.setCursor(0)
-                snapshot = queueRepository.snapshot()
-            } else if (!snapshot.shuffled) {
-                shuffleEnabled = false
-            }
-            updateQueueKind()
+            val autoplay = handBackPlaybackIntent == playbackCommandVersion
+            handBackPlaybackIntent = null
+            restoreLocked(autoplay)
+        }
+
+    private suspend fun restoreLocked(autoplay: Boolean) {
+        if (casting) return
+        autoplayPreference?.first()?.let { autoplayEnabled = it }
+        windowJob?.cancel()
+        windowStart = 0
+        windowEnd = -1
+        endedHandled = false
+        val modes = queueRepository.modes()
+        shuffleEnabled = modes.shuffle
+        repeatMode = modes.repeat.toRepeatMode()
+        player?.setRepeatOne(repeatMode == RepeatMode.One)
+        // A song left to finish after its library was hidden is not resumed.
+        queueRepository.dropFinishing()
+        var snapshot = queueRepository.snapshot()
+        if (shuffleEnabled && !snapshot.shuffled && snapshot.contextSize > 0L) {
+            val start = snapshot.anchorContextPlay(queueRepository.cursor()).coerceIn(0, snapshot.contextSize - 1)
+            val flat = snapshot.flatContext(start) ?: start
+            queueRepository.setShuffle(pinnedSeed(snapshot.contextSize, flat))
+            queueRepository.setCursor(0)
+            snapshot = queueRepository.snapshot()
+        } else if (!snapshot.shuffled) {
+            shuffleEnabled = false
+        }
+        updateQueueKind()
+        this.snapshot = snapshot
+        val queueSourceId =
+            snapshot.entries
+                .firstOrNull()
+                ?.entry
+                ?.sourceId
+        val activeId = sourceRepository.activeSourceIdOnce()
+        if (snapshot.size == 0L || (queueSourceId != null && activeId != null && queueSourceId != activeId)) {
+            stopLocked()
+            return
+        }
+        this.queueSourceId = queueSourceId
+        var savedPositionMs = queueRepository.cursorPositionMs().coerceAtLeast(0)
+        val savedSongId = queueRepository.positionSongId()
+        val cursor = queueRepository.cursor().coerceIn(0, snapshot.size - 1)
+        val anchor = queueRepository.reanchorFor(snapshot, cursor)
+        if (anchor.changed) {
+            snapshot = queueRepository.snapshot()
             this.snapshot = snapshot
-            val queueSourceId =
-                snapshot.entries
-                    .firstOrNull()
-                    ?.entry
-                    ?.sourceId
-            val activeId = sourceRepository.activeSourceIdOnce()
-            if (snapshot.size == 0L || (queueSourceId != null && activeId != null && queueSourceId != activeId)) {
-                stopLocked()
-                return@withLock
-            }
-            this.queueSourceId = queueSourceId
-            var savedPositionMs = queueRepository.cursorPositionMs().coerceAtLeast(0)
-            val savedSongId = queueRepository.positionSongId()
-            val cursor = queueRepository.cursor().coerceIn(0, snapshot.size - 1)
-            val anchor = queueRepository.reanchorFor(snapshot, cursor)
-            if (anchor.changed) {
-                snapshot = queueRepository.snapshot()
-                this.snapshot = snapshot
-                queueRepository.setCursor(anchor.position)
+            queueRepository.setCursor(anchor.position)
+            queueRepository.setPosition(savedPositionMs, savedSongId)
+        }
+        var start = anchor.position
+        if (savedSongId != null) {
+            // A sync may have added or removed songs since the save, shifting positions. Find the saved
+            // song near the cursor; if it is gone, resume the track now at the cursor from its start.
+            val found = restoredSongPosition(snapshot, start, savedSongId)
+            if (found == null) {
+                Log.i("playback", "restore: saved song $savedSongId is gone; starting the next track")
+                savedPositionMs = 0
+                queueRepository.setPosition(0, null)
+            } else if (found != start) {
+                start = found
+                queueRepository.setCursor(found)
                 queueRepository.setPosition(savedPositionMs, savedSongId)
             }
-            var start = anchor.position
-            if (savedSongId != null) {
-                // A sync may have added or removed songs since the save, shifting positions. Find the saved
-                // song near the cursor; if it is gone, resume the track now at the cursor from its start.
-                val found = restoredSongPosition(snapshot, start, savedSongId)
-                if (found == null) {
-                    Log.i("playback", "restore: saved song $savedSongId is gone; starting the next track")
-                    savedPositionMs = 0
-                    queueRepository.setPosition(0, null)
-                } else if (found != start) {
-                    start = found
-                    queueRepository.setCursor(found)
-                    queueRepository.setPosition(savedPositionMs, savedSongId)
-                }
-            }
-            lastSavedPositionMs = savedPositionMs
-            if (offlineByNetwork) {
-                // The network may only be missing for a moment (a process started in the background sees it late), so
-                // the saved song keeps its place among the downloaded songs instead of the queue being dropped.
-                queueRepository
-                    .itemAt(snapshot, start)
-                    ?.song
-                    ?.id
-                    ?.let { keptStream = start to it }
-            }
-            loadWindow(start, autoplay = false, startPositionMs = savedPositionMs)
-            if (!refillActive) {
-                truncateAutoplayLocked()
-                refresh()
-            }
         }
+        lastSavedPositionMs = savedPositionMs
+        if (offlineByNetwork) {
+            // The network may only be missing for a moment (a process started in the background sees it late), so
+            // the saved song keeps its place among the downloaded songs instead of the queue being dropped.
+            queueRepository
+                .itemAt(snapshot, start)
+                ?.song
+                ?.id
+                ?.let { keptStream = start to it }
+        }
+        loadWindow(start, autoplay = autoplay, startPositionMs = savedPositionMs)
+        if (!refillActive) {
+            truncateAutoplayLocked()
+            refresh()
+        }
+    }
 
     /** The position of [songId] closest to [cursor] within one bounded window, or null when it is not there. */
     private suspend fun restoredSongPosition(
@@ -1649,12 +2073,14 @@ class PlaybackController(
 
     private suspend fun reloadQuality() =
         startLock.withLock {
+            if (casting) return@withLock
             val sourceId = queueSourceId
             if (sourceId == null || sourceRepository.activeSourceIdOnce() != sourceId) return@withLock
             reloadWindowLocked()
         }
 
     fun refreshMediaItems() {
+        if (casting) return
         scope.launch {
             startLock.withLock {
                 val player = player ?: return@withLock
@@ -1697,6 +2123,7 @@ class PlaybackController(
 
     private suspend fun reconcileLibraryVisibility() =
         startLock.withLock {
+            if (casting) return@withLock
             queueRepository.invalidateLibraryCache()
             val player = player ?: return@withLock
             val previous = snapshot ?: return@withLock
@@ -1871,6 +2298,7 @@ class PlaybackController(
     }
 
     private suspend fun onPositionChanged() {
+        if (casting) return
         val player = player ?: return
         val snapshot = snapshot ?: return
         if (snapshot.size == 0L) return
@@ -2044,6 +2472,7 @@ class PlaybackController(
 
     private suspend fun reloadForOffline() =
         startLock.withLock {
+            if (casting) return@withLock
             val player = player ?: return@withLock
             val snapshot = snapshot ?: return@withLock
             if (snapshot.size == 0L) return@withLock
@@ -2102,12 +2531,14 @@ class PlaybackController(
     private val playerListener =
         object : PlayerHandle.Listener {
             override fun onTransition() {
+                if (casting) return
                 endedHandled = false
                 if (updating) return
                 scope.launch { onPositionChanged() }
             }
 
             override fun onEvents() {
+                if (casting) return
                 if (!updating && player?.playWhenReady != true) {
                     playbackIntentVersion++
                     networkRetry = null
@@ -2122,6 +2553,7 @@ class PlaybackController(
                 message: UiMessage,
                 failure: PlaybackFailure,
             ) {
+                if (casting) return
                 val player = player
                 val sourceId = queueSourceId
                 val position = currentPosition()
@@ -2176,6 +2608,7 @@ class PlaybackController(
 
     internal suspend fun retryNetworkPlayback() =
         startLock.withLock {
+            if (casting) return@withLock
             val retry = networkRetry ?: return@withLock
             networkRetry = null
             val player = player ?: return@withLock
@@ -2341,6 +2774,7 @@ class PlaybackController(
     }
 
     private fun refresh(position: Long? = currentPosition()) {
+        if (casting) return
         val player = player ?: return
         // A track that actually plays ends a run of unplayable ones.
         if (player.isPlaying && !player.isIdle && !player.isBuffering) unplayableRun = 0
@@ -2392,6 +2826,12 @@ class PlaybackController(
             }
     }
 
+    internal suspend fun savePositionOnTaskRemoval() {
+        val player = player ?: return
+        val songId = player.currentItem?.id ?: return
+        queueRepository.setPosition(player.currentPositionMs, songId)
+    }
+
     private fun savePosition() {
         val player = player ?: return
         val positionMs = player.currentPositionMs
@@ -2413,6 +2853,7 @@ class PlaybackController(
         const val POSITION_TICK_MS = 500L
         const val POSITION_SAVE_INTERVAL_MS = 15_000L
         const val RESUME_CONNECT_TIMEOUT_MS = 10_000L
+        const val CAST_CONNECT_TIMEOUT_MS = 10_000L
         const val STALL_WATCHDOG_MS = 15_000L
         const val MAX_UNPLAYABLE_SKIPS = 5
         const val QUEUE_WINDOW_RADIUS = 25L

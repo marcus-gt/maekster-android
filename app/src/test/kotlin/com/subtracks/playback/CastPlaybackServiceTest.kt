@@ -1,0 +1,258 @@
+package com.subtracks.playback
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.SilenceMediaSource
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaSession
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtracks.data.db.SubtracksDatabase
+import com.subtracks.data.model.Song
+import com.subtracks.data.model.Source
+import com.subtracks.data.musicassistant.CastConnectionState
+import com.subtracks.data.musicassistant.CastQueueMapper
+import com.subtracks.data.musicassistant.CastSession
+import com.subtracks.data.musicassistant.FakeMusicAssistantApi
+import com.subtracks.data.musicassistant.MaPlaybackState
+import com.subtracks.data.musicassistant.MaQueueOption
+import com.subtracks.data.net.ServerHeaders
+import com.subtracks.data.prefs.MusicAssistantSettings
+import com.subtracks.data.prefs.UserPreferences
+import com.subtracks.data.prefs.fakeUserPreferences
+import com.subtracks.di.appModule
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.util.ReflectionHelpers
+
+@OptIn(UnstableApi::class)
+@RunWith(AndroidJUnit4::class)
+class CastPlaybackServiceTest {
+    @Test
+    fun theSameSessionSwitchesPlayersAndShowsFavouritesOnlyForMirroredCastItems() =
+        withService { _, session, api, cast, playback, preferences ->
+            val db =
+                org.koin.core.context.GlobalContext
+                    .get()
+                    .get<SubtracksDatabase>()
+            val local = session.player
+            local.setMediaItem(
+                MediaItem
+                    .Builder()
+                    .setMediaId("phone-track")
+                    .setUri("file:///dev/null")
+                    .build(),
+            )
+            local.playWhenReady = true
+            await { playback.castEnabled.value }
+            playback.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+            await { session.player !== local && cast.queue.value != null }
+            assertFalse(local.playWhenReady)
+            assertSame(local, PlaybackService.phonePlayer)
+            assertEquals("phone-track", local.currentMediaItem?.mediaId)
+
+            runBlocking {
+                api.playMedia(
+                    "speaker",
+                    listOf("opensubsonic://track/present", "opensubsonic://track/missing"),
+                    MaQueueOption.Replace,
+                )
+            }
+            await { session.mediaButtonPreferences.singleOrNull()?.icon == CommandButton.ICON_HEART_FILLED }
+            runBlocking { api.next("speaker") }
+            await { session.player.mediaMetadata.title == "missing" && session.mediaButtonPreferences.isEmpty() }
+            runBlocking {
+                db.libraryDao().upsertSongs(listOf(Song(1, "missing", null, null, "Newly synced", null, null, 200, null, null, null)))
+            }
+            await { session.mediaButtonPreferences.singleOrNull()?.icon == CommandButton.ICON_HEART_UNFILLED }
+            runBlocking { db.libraryDao().deleteSongs(1, listOf("missing")) }
+            await { session.mediaButtonPreferences.isEmpty() }
+
+            runBlocking { preferences.setMusicAssistantEnabled(false) }
+            await { session.player === local }
+        }
+
+    @Test
+    fun publishesCastMediaControlsFromItsRegisteredSession() =
+        withService { service, session, api, cast, playback, _ ->
+            assertEquals(listOf(session), service.sessions)
+            await { playback.castEnabled.value }
+            playback.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+            await { cast.queue.value != null }
+            runBlocking { api.playMedia("speaker", listOf("opensubsonic://track/present"), MaQueueOption.Replace) }
+
+            val manager = service.getSystemService(NotificationManager::class.java)
+            await {
+                manager.activeNotifications.any {
+                    it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) == "present" &&
+                        it.notification.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)
+                }
+            }
+        }
+
+    @Test
+    fun swipeAwayPausesTheSpeakerByDefault() = verifyCastSwipeAway(stopMusic = null)
+
+    @Test
+    fun swipeAwayCanDisconnectWithoutPausingTheSpeaker() = verifyCastSwipeAway(stopMusic = false)
+
+    private fun verifyCastSwipeAway(stopMusic: Boolean?) =
+        withService { service, session, api, cast, playback, preferences ->
+            if (stopMusic != null) runBlocking { preferences.setStopMusicOnSwipeAway(stopMusic) }
+            await { playback.castEnabled.value }
+            playback.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+            await { session.player is MusicAssistantPlayer && cast.queue.value != null }
+            runBlocking {
+                api.playMedia("speaker", listOf("opensubsonic://track/present"), MaQueueOption.Replace)
+                api.seek("speaker", 12)
+            }
+            await { session.player.playWhenReady }
+
+            service.onTaskRemoved(null)
+            await { ReflectionHelpers.getField<MediaSession?>(service, "session") == null }
+            assertEquals(stopMusic != false, "player_queues/pause speaker" in api.commands)
+            await { cast.connection.value == CastConnectionState.Off }
+            assertEquals("speaker", runBlocking { preferences.musicAssistantSpeaker().first() })
+
+            cast.setForeground(true)
+            await { cast.queue.value?.items == 1 }
+            assertEquals(12.0, cast.queue.value?.elapsedTime)
+            assertEquals(if (stopMusic == false) MaPlaybackState.Playing else MaPlaybackState.Paused, cast.queue.value?.state)
+        }
+
+    @Test
+    fun swipeAwayStopsTheServiceWhenPhonePlaybackIsPausedEvenWithTheSettingOff() =
+        withService { service, _, _, _, _, preferences ->
+            runBlocking { preferences.setStopMusicOnSwipeAway(false) }
+            service.onTaskRemoved(null)
+            await { ReflectionHelpers.getField<MediaSession?>(service, "session") == null }
+        }
+
+    @Test
+    fun swipeAwayPausesActivePhonePlaybackByDefault() = verifyActivePhoneSwipeAway(stopMusic = true)
+
+    @Test
+    fun swipeAwayCanKeepActivePhonePlaybackAndItsSession() = verifyActivePhoneSwipeAway(stopMusic = false)
+
+    private fun verifyActivePhoneSwipeAway(stopMusic: Boolean) =
+        withService { service, session, _, _, _, preferences ->
+            if (!stopMusic) runBlocking { preferences.setStopMusicOnSwipeAway(false) }
+            val phone = session.player as ForwardingPlayer
+            val exoPlayer = phone.wrappedPlayer as ExoPlayer
+            exoPlayer.setMediaSource(SilenceMediaSource.Factory().setDurationUs(60_000_000).createMediaSource())
+            phone.prepare()
+            phone.play()
+            check(phone.playWhenReady && phone.playbackState != Player.STATE_IDLE)
+            var paused = false
+            phone.addListener(
+                object : Player.Listener {
+                    override fun onPlayWhenReadyChanged(
+                        playWhenReady: Boolean,
+                        reason: Int,
+                    ) {
+                        if (!playWhenReady) paused = true
+                    }
+                },
+            )
+
+            service.onTaskRemoved(null)
+            await { ReflectionHelpers.getField<Job?>(service, "taskRemovalJob")?.isCompleted == true }
+            assertEquals(stopMusic, paused)
+            assertEquals(
+                if (stopMusic) null else session,
+                ReflectionHelpers.getField<MediaSession?>(service, "session"),
+            )
+        }
+
+    private fun withService(
+        block: (PlaybackService, MediaSession, FakeMusicAssistantApi, CastSession, PlaybackController, UserPreferences) -> Unit,
+    ) {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val api = FakeMusicAssistantApi(listOf(FakeMusicAssistantApi.speaker("speaker", "Speaker", 5)))
+        val settings =
+            MusicAssistantSettings(
+                enabled = true,
+                url = "https://ma.example.test",
+                sourceId = 1,
+                tokenCiphertext = FakeMusicAssistantApi.TOKEN,
+            )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val cast =
+            CastSession(
+                api,
+                MutableStateFlow(settings),
+                MutableStateFlow(1L),
+                MutableStateFlow(false),
+                MutableStateFlow(true),
+                { it },
+                scope,
+                CastQueueMapper({ _, _ -> emptyList() }, { _, _ -> null }),
+            )
+        val koin =
+            startKoin {
+                modules(
+                    appModule(context, OkHttpClient(), ServerHeaders()),
+                    module {
+                        single { cast }
+                        single { fakeUserPreferences() }
+                    },
+                )
+            }.koin
+        try {
+            val db = koin.get<SubtracksDatabase>()
+            val preferences = koin.get<UserPreferences>()
+            runBlocking {
+                db.sourcesDao().insertSource(Source(1, "Test library", "https://music.example.test", true, 0))
+                db.libraryDao().upsertSongs(listOf(Song(1, "present", null, null, "Present", null, null, 200, null, null, 1)))
+                preferences.setMusicAssistantEnabled(true)
+                preferences.setMusicAssistantAccount(settings.url, 1, null, FakeMusicAssistantApi.TOKEN)
+            }
+            val service = Robolectric.buildService(PlaybackService::class.java).create()
+            try {
+                val instance = service.get()
+                val session = ReflectionHelpers.getField<MediaSession>(instance, "session")
+                block(instance, session, api, cast, koin.get(), preferences)
+            } finally {
+                service.destroy()
+            }
+        } finally {
+            scope.cancel()
+            stopKoin()
+        }
+    }
+
+    private fun await(condition: () -> Boolean) {
+        val main = shadowOf(Looper.getMainLooper())
+        val deadline = System.nanoTime() + 5_000_000_000
+        while (!condition() && System.nanoTime() < deadline) {
+            main.idle()
+            Thread.sleep(5)
+        }
+        check(condition()) { "Playback service did not reach the expected state" }
+    }
+}

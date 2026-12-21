@@ -46,11 +46,12 @@ data class NowPlayingWidgetContent(
         val Empty = NowPlayingWidgetContent(null, null, null, isPlaying = false, live = false, hasNext = false)
 
         fun live(state: PlaybackState): NowPlayingWidgetContent? {
-            val item = state.item ?: return null
+            val item = state.item
+            val title = item?.title ?: state.speakerName ?: return null
             return NowPlayingWidgetContent(
-                title = item.title,
-                artist = item.artist,
-                coverArtId = item.coverArtId,
+                title = title,
+                artist = item?.artist,
+                coverArtId = item?.coverArtId,
                 isPlaying = state.isPlaying,
                 live = true,
                 hasNext = state.hasNext,
@@ -147,7 +148,7 @@ class NowPlayingWidgetUpdater(
                     .copy(
                         moods = moods,
                         startingMood = startingMood?.takeIf { moods },
-                        playingMood = queueMood?.takeIf { moods && live != null },
+                        playingMood = queueMood?.takeIf { moods && live != null && state.value.speakerName == null },
                         rows = shownRows,
                     )
             if (!force && content == rendered) return@withLock
