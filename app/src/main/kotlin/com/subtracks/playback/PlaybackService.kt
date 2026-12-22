@@ -268,7 +268,10 @@ class PlaybackService : MediaLibraryService() {
             .homeChanges()
             .drop(1)
             .debounce(HOME_CHANGE_DEBOUNCE_MS)
-            .collect { session?.notifyChildrenChanged(AutoPlayRouter.HOME, 0, null) }
+            .collect {
+                session?.notifyChildrenChanged(AutoPlayRouter.HOME, 0, null)
+                session?.notifyChildrenChanged(AutoPlayRouter.QUEUE_BUILDER, 0, null)
+            }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

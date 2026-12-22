@@ -50,6 +50,21 @@ Spec: [ANDROID_AUTO_SPEC.md](../ANDROID_AUTO_SPEC.md) §4 and §9. Previous: [AA
   (Queue Builder, Pinned, Recently added/played + More, Radio), a pin of each kind, album Play vs Shuffle, a mix tile,
   offline Home (no recent rows, no moods), and Home reloading about 5 s after a play bumps Recently played.
 
+## Owner feedback after a real drive (22 Dec 2026)
+
+1. Queue Builder in the car is "one tap = one-pick radio". The owner wants it to work like the widget: pick one or more
+   genres, decades and moods, then Play builds the queue. They also want it on its own tab, because Home is cluttered.
+   This reverses spec §2/§3.5 ("no multi-select", "combined picks not in v1"); needs a design decision first.
+2. "Go to album / go to artist" next to the Queue button on the car's Now Playing.
+
+**Now Playing link probe (22 Dec, DHU 2.1, Pixel 9, Android Auto 17.9, removed).** A temporary build set
+`subtitle`/`description` plus `androidx.car.app.mediaextensions.KEY_SUBTITLE_LINK_MEDIA_ID` (artist node) and
+`KEY_DESCRIPTION_LINK_MEDIA_ID` (album node) on the playing item; `dumpsys media_session` showed the richer metadata.
+The car showed the artist without link styling, no album line, and a tap on the artist opened nothing. **Phone
+projection does not render Now Playing links**, matching spec §2. Custom playback actions can't move the car's browse
+view either. The probe build is still installed on the Pixel (harmless; it differs only by those extras).
+DHU driving from the console was unreliable: the phone's navigation app (an active route) kept taking the screen.
+
 ## Known gaps (not covered by tests)
 
 - `homeChanges` watches `pins(src)`, not `downloadedPins`, so offline a finished download doesn't refresh Home's pins

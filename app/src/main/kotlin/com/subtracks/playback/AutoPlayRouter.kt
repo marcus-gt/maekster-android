@@ -28,6 +28,7 @@ import com.subtracks.data.repo.QueueRepository
 import com.subtracks.data.repo.SourceRepository
 import com.subtracks.ui.discover.title
 import com.subtracks.widget.DecadeGroup
+import com.subtracks.widget.widgetGenres
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -59,7 +60,8 @@ internal class AutoMixes(
  * calls as the phone, in their session form, so the car leaves the queue tables exactly as the phone would.
  *
  * Ids: `home/<node>`, `album|playlist|artist/<src>/<id>`, `song/<src>/<songId>/<album|playlist>/<ctx>/<n>` (n is the album
- * ordinal or the playlist position) and `act/<verb>/...`. Every path segment is [Uri.encode]d.
+ * ordinal or the playlist position), `qb/<src>/<genres>/<decades>/<moods>` (a Queue Builder page, see [AutoPicks]) and
+ * `act/<verb>/...`. Every path segment is [Uri.encode]d.
  */
 @OptIn(UnstableApi::class)
 internal class AutoPlayRouter(
@@ -77,6 +79,7 @@ internal class AutoPlayRouter(
         if (parent == ROOT) {
             return listOf(
                 browseItem(HOME, context.getString(R.string.navigation_tabs_home), extras = gridChildren()),
+                browseItem(QUEUE_BUILDER, context.getString(R.string.queue_builder_title), extras = categoryGridChildren()),
                 browseItem(LIBRARY, context.getString(R.string.navigation_tabs_library)),
             )
         }
@@ -84,13 +87,15 @@ internal class AutoPlayRouter(
             sources.activeConfig().first()?.takeUnless { it.needsSignIn }
                 ?: return listOf(browseItem("setup", context.getString(R.string.auto_open_phone), browsable = false))
         val src = source.id
+        if (parent == QUEUE_BUILDER) return builderPage(context, src, AutoPicks())
+        if (parent.startsWith("$BUILDER_PAGE/")) {
+            val (pageSrc, picks) = AutoPicks.parse(parent.removePrefix("$BUILDER_PAGE/")) ?: return emptyList()
+            return if (pageSrc == src) builderPage(context, src, picks) else emptyList()
+        }
         val parts = parent.split('/').map(Uri::decode)
         return when {
             parent == HOME -> home(context, src)
             parent == LIBRARY -> listOfNotNull(firstAlbum(src)?.let { albumTile(context, src, it) })
-            parent == GENRES -> genres(context, src)
-            parent == DECADES -> decades(context, src)
-            parent == MOODS -> moods(context, src)
             parent == ADDED -> albums(src, MORE_LIMIT, recentlyPlayed = false).map { albumTile(context, src, it) }
             parent == PLAYED -> albums(src, MORE_LIMIT, recentlyPlayed = true).map { albumTile(context, src, it) }
             parent == STATIONS -> stations(context, src)
@@ -108,8 +113,17 @@ internal class AutoPlayRouter(
         context: Context,
         mediaId: String,
     ): MediaItem? {
-        if (mediaId == HOME || mediaId == LIBRARY) return children(context, ROOT).firstOrNull { it.mediaId == mediaId }
+        if (mediaId in setOf(HOME, QUEUE_BUILDER, LIBRARY)) return children(context, ROOT).firstOrNull { it.mediaId == mediaId }
         if (mediaId.startsWith("$HOME/")) return homeNode(context, mediaId)
+        if (mediaId.startsWith("$BUILDER_PAGE/")) {
+            val (src, picks) = AutoPicks.parse(mediaId.removePrefix("$BUILDER_PAGE/")) ?: return null
+            if (src != sources.activeSourceIdOnce()) return null
+            val title = picksTitle(context, picks, mixes.index(src, playback.offline), moodsAvailable(src))
+            return browseItem(mediaId, title ?: context.getString(R.string.queue_builder_title), extras = categoryGridChildren())
+        }
+        if (mediaId.startsWith("act/$BUILDER_PAGE/")) {
+            return children(context, mediaId.removePrefix("act/")).firstOrNull { it.mediaId == mediaId }
+        }
         val parts = mediaId.split('/').map(Uri::decode)
         val parent =
             when {
@@ -126,12 +140,7 @@ internal class AutoPlayRouter(
                 }
 
                 parts.size >= 3 && parts[0] == "act" && parts[1] == "build" -> {
-                    when (parts[2]) {
-                        "genre" -> GENRES
-                        "decades" -> DECADES
-                        "mood" -> MOODS
-                        else -> HOME
-                    }
+                    QUEUE_BUILDER
                 }
 
                 parts.size == 4 && parts[0] == "act" && parts[1] == "moodradio" -> {
@@ -151,9 +160,6 @@ internal class AutoPlayRouter(
     ): MediaItem? {
         val title =
             when (mediaId) {
-                GENRES -> R.string.queue_builder_genres
-                DECADES -> R.string.queue_builder_decades
-                MOODS -> R.string.queue_builder_moods
                 ADDED -> R.string.home_section_recently_added
                 PLAYED -> R.string.resources_sort_by_recently_played
                 STATIONS -> R.string.artist_radio
@@ -171,16 +177,7 @@ internal class AutoPlayRouter(
     ): List<MediaItem> {
         val offline = playback.offline
         val moods = moodsAvailable(src)
-        val index = mixes.index(src, offline)
         val items = mutableListOf<MediaItem>()
-
-        val builder = context.getString(R.string.queue_builder_title)
-        if (mixes.builtPicks(src).first() != null) {
-            items += action("act/build/last/$src", context.getString(R.string.auto_last_build), context, AutoIcon.LastBuild, builder)
-        }
-        if (index.columns.isNotEmpty()) items += category(GENRES, R.string.queue_builder_genres, context, AutoIcon.Genres, builder)
-        if (decadeGroups(index).isNotEmpty()) items += category(DECADES, R.string.queue_builder_decades, context, AutoIcon.Decades, builder)
-        if (moods) items += category(MOODS, R.string.queue_builder_moods, context, AutoIcon.Moods, builder)
 
         val pinned = context.getString(R.string.home_pinned)
         items += pins(src, offline).map { pinTile(context, it, pinned) }
@@ -237,30 +234,106 @@ internal class AutoPlayRouter(
         return (if (recentlyPlayed) library.recentlyPlayedAlbums(src, limit) else library.recentlyAddedAlbums(src, limit)).first()
     }
 
-    private suspend fun genres(
-        context: Context,
-        src: Long,
-    ): List<MediaItem> =
-        mixes.index(src, playback.offline).columns.take(MORE_LIMIT).map { column ->
-            action("act/build/genre/$src/${Uri.encode(column.main)}", column.main, context, AutoIcon.Genres)
-        }
+    // ---- Queue Builder tab ----
 
-    private suspend fun decades(
+    /**
+     * One Queue Builder page: Play (or Last build before the first pick), then the widget's chips. A chip opens the same
+     * page with that chip toggled, so the picks live in the id, Back undoes the last tap and browsing saves nothing.
+     */
+    private suspend fun builderPage(
         context: Context,
         src: Long,
-    ): List<MediaItem> =
-        decadeGroups(mixes.index(src, playback.offline)).map { group ->
-            action("act/build/decades/$src/${group.name}", context.getString(group.label), context, AutoIcon.Decades)
-        }
-
-    private suspend fun moods(
-        context: Context,
-        src: Long,
+        picks: AutoPicks,
     ): List<MediaItem> {
-        if (!moodsAvailable(src)) return emptyList()
-        return QueueBuilderMood.entries.map { mood ->
-            action("act/build/mood/$src/${mood.wireName}", context.getString(mood.title()), context, AutoIcon.of(mood))
+        val index = mixes.index(src, playback.offline)
+        val moods = moodsAvailable(src)
+        val items = mutableListOf<MediaItem>()
+        val title = picksTitle(context, picks, index, moods)
+        if (title != null) {
+            // The play icon says Play; the car cuts long tile titles, so the title is only the picks.
+            items += action("act/$BUILDER_PAGE/${picks.path(src)}", title, context, AutoIcon.BuildPlay)
+        } else if (mixes.builtPicks(src).first() != null) {
+            items += action("act/build/last/$src", context.getString(R.string.auto_last_build), context, AutoIcon.LastBuild)
         }
+        val genres = context.getString(R.string.queue_builder_genres)
+        items +=
+            index.widgetGenres().map { main ->
+                chip(context, src, picks.toggleGenre(main), main, main in picks.genres, AutoIcon.Genres, genres)
+            }
+        val decades = context.getString(R.string.queue_builder_decades)
+        items +=
+            decadeGroups(index).map { group ->
+                chip(
+                    context,
+                    src,
+                    picks.toggleDecade(group),
+                    context.getString(group.label),
+                    group in picks.decades,
+                    AutoIcon.Decades,
+                    decades,
+                )
+            }
+        if (moods) {
+            val group = context.getString(R.string.queue_builder_moods)
+            items +=
+                QueueBuilderMood.entries.map { mood ->
+                    chip(
+                        context,
+                        src,
+                        picks.toggleMood(mood),
+                        context.getString(mood.title()),
+                        mood in picks.moods,
+                        AutoIcon.of(mood),
+                        group,
+                    )
+                }
+        }
+        return items
+    }
+
+    private fun chip(
+        context: Context,
+        src: Long,
+        next: AutoPicks,
+        title: String,
+        picked: Boolean,
+        icon: AutoIcon,
+        group: String,
+    ) = browseItem(
+        "$BUILDER_PAGE/${next.path(src)}",
+        title,
+        artwork = AutoArtUris.icon(context, if (picked) AutoIcon.Picked else icon),
+        extras = categoryExtras(group).apply { putAll(categoryGridChildren()) },
+    )
+
+    /** The picks this library still offers, as the widget builds them; empty when none is left. */
+    private fun AutoPicks.selection(
+        index: QueueBuilderIndex,
+        moodsAvailable: Boolean,
+    ): QueueBuilderSelection =
+        index.available(
+            QueueBuilderSelection(
+                mains = genres,
+                decades = index.decades.keys.filterTo(mutableSetOf()) { decade -> decades.any { it.contains(decade) } },
+                moods = moods,
+            ),
+            moodsAvailable,
+        )
+
+    /** "Jazz · 90s · Happy" for the picks still on offer, or null when there are none. */
+    private fun picksTitle(
+        context: Context,
+        picks: AutoPicks,
+        index: QueueBuilderIndex,
+        moodsAvailable: Boolean,
+    ): String? {
+        val selection = picks.selection(index, moodsAvailable)
+        if (selection.isEmpty) return null
+        val names =
+            index.columns.map { it.main }.filter { it in selection.mains } +
+                DecadeGroup.entries.filter { group -> selection.decades.any(group::contains) }.map { context.getString(it.label) } +
+                QueueBuilderMood.entries.filter { it in selection.moods }.map { context.getString(it.title()) }
+        return names.joinToString(" · ")
     }
 
     private suspend fun stations(
@@ -588,7 +661,19 @@ internal class AutoPlayRouter(
             }
 
             "build" -> {
-                build(src, p, sessionMix)
+                lastBuild(src, p, sessionMix)
+            }
+
+            BUILDER_PAGE -> {
+                val (pageSrc, picks) = requireNotNull(AutoPicks.parse(mediaId.removePrefix("act/$BUILDER_PAGE/"))) { UNKNOWN }
+                require(pageSrc == src) { UNKNOWN }
+                val selection = picks.selection(mixes.index(src, playback.offline), moodsAvailable(src))
+                require(!selection.isEmpty) { UNKNOWN }
+                val outcome =
+                    mixes.queueBuilder.play(selection, mixes.picks(src).first().length) { sourceId, songIds ->
+                        sessionMix(sourceId, songIds, QueueCollection.QueueBuilder.storedLabel)
+                    }
+                check(outcome.started) { EMPTY }
             }
 
             else -> {
@@ -597,50 +682,17 @@ internal class AutoPlayRouter(
         }
     }
 
-    /** A Queue Builder tile: one pick (or the last build) with the remembered length, as the widget builds. */
-    private suspend fun build(
+    /** Last build: the picks and length the last Queue Builder queue was built from, as far as the library still has them. */
+    private suspend fun lastBuild(
         src: Long,
         p: List<String>,
         sessionMix: suspend (Long, List<String>, String) -> Unit,
     ) {
-        require(p.size >= 4 && p[3] == src.toString() && (p[2] == "last") == (p.size == 4) && p.size <= 5) { UNKNOWN }
-        val offline = playback.offline
-        val moods = moodsAvailable(src)
-        val length = mixes.picks(src).first().length
-        val (selection, size) =
-            when (p[2]) {
-                "last" -> {
-                    val built = requireNotNull(mixes.builtPicks(src).first()) { UNKNOWN }
-                    mixes.index(src, offline).available(built.selection, moods) to built.length
-                }
-
-                "genre" -> {
-                    require(mixes.index(src, offline).column(p[4]) != null) { UNKNOWN }
-                    QueueBuilderSelection(mains = setOf(p[4])) to length
-                }
-
-                "decades" -> {
-                    val group = DecadeGroup.valueOf(p[4])
-                    val decades =
-                        mixes
-                            .index(src, offline)
-                            .decades.keys
-                            .filterTo(mutableSetOf(), group::contains)
-                    require(decades.isNotEmpty()) { UNKNOWN }
-                    QueueBuilderSelection(decades = decades) to length
-                }
-
-                "mood" -> {
-                    require(moods) { UNKNOWN }
-                    QueueBuilderSelection(moods = setOf(QueueBuilderMood.entries.first { it.wireName == p[4] })) to length
-                }
-
-                else -> {
-                    throw IllegalArgumentException(UNKNOWN)
-                }
-            }
+        require(p.size == 4 && p[2] == "last" && p[3] == src.toString()) { UNKNOWN }
+        val built = requireNotNull(mixes.builtPicks(src).first()) { UNKNOWN }
+        val selection = mixes.index(src, playback.offline).available(built.selection, moodsAvailable(src))
         val outcome =
-            mixes.queueBuilder.play(selection, size) { sourceId, songIds ->
+            mixes.queueBuilder.play(selection, built.length) { sourceId, songIds ->
                 sessionMix(sourceId, songIds, QueueCollection.QueueBuilder.storedLabel)
             }
         check(outcome.started) { EMPTY }
@@ -707,9 +759,10 @@ internal class AutoPlayRouter(
         const val ROOT = "root"
         const val HOME = "home"
         const val LIBRARY = "library"
-        const val GENRES = "home/genres"
-        const val DECADES = "home/decades"
-        const val MOODS = "home/moods"
+        const val QUEUE_BUILDER = "queuebuilder"
+
+        /** The prefix of a Queue Builder page with picks; its Play tile is `act/qb/...`. */
+        const val BUILDER_PAGE = "qb"
         const val ADDED = "home/added"
         const val PLAYED = "home/played"
         const val STATIONS = "home/stations"
@@ -738,6 +791,13 @@ internal class AutoPlayRouter(
         private fun categoryExtras(group: String?) =
             (group?.let(::groupExtras) ?: Bundle()).apply {
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_SINGLE_ITEM, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_CATEGORY_GRID_ITEM)
+            }
+
+        /** A node whose children the car shows as icon tiles (the Queue Builder pages). */
+        private fun categoryGridChildren() =
+            Bundle().apply {
+                putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_CATEGORY_GRID_ITEM)
+                putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_CATEGORY_GRID_ITEM)
             }
 
         /** A node whose children the car shows as an artwork grid. */

@@ -96,6 +96,8 @@ internal enum class AutoIcon(
     @param:DrawableRes val drawable: Int,
 ) {
     LastBuild(R.drawable.ic_auto_replay),
+    BuildPlay(R.drawable.ic_auto_play_arrow),
+    Picked(R.drawable.ic_auto_check_circle),
     Genres(R.drawable.ic_auto_category),
     Decades(R.drawable.ic_auto_calendar_month),
     Moods(R.drawable.ic_auto_mood),

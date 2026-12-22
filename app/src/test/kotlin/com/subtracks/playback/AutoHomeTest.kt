@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtracks.awaitUntil
 import com.subtracks.cancelAndJoinBlocking
 import com.subtracks.data.audiomuse.MoodRadioResult
+import com.subtracks.data.audiomuse.QueueBuilderMood
 import com.subtracks.data.audiomuse.RadioMood
 import com.subtracks.data.db.SubtracksDatabase
 import com.subtracks.data.db.createTestDatabase
@@ -183,18 +184,12 @@ class AutoHomeTest {
         assertSame({ runBlocking { instantMix.playArtistRadio(1, "ar1") } }, "act/radio/artist/1/ar1", shuffled = true)
         assertSame({ runBlocking { moodRadio.play(RadioMood.FOCUS) } }, "act/moodradio/1/focus")
 
-        // Queue Builder tiles: one pick with the remembered length (35), as the phone builds it.
+        // Queue Builder Play: every pick on the page with the remembered length (35), as the widget builds it.
+        val picked = QueueBuilderSelection(mains = setOf("Rock"), decades = setOf(1990), moods = setOf(QueueBuilderMood.HAPPY))
         builds.clear()
-        assertSame({ runBlocking { queueBuilder.play(QueueBuilderSelection(mains = setOf("Rock")), 35) } }, "act/build/genre/1/Rock")
-        assertSame({
-            runBlocking { queueBuilder.play(QueueBuilderSelection(decades = setOf(1990)), 35) }
-        }, "act/build/decades/1/${DecadeGroup.Nineties.name}")
-        assertEquals(
-            List(2) {
-                QueueBuilderSelection(mains = setOf("Rock")) to 35
-            } + List(2) { QueueBuilderSelection(decades = setOf(1990)) to 35 },
-            builds,
-        )
+        assertSame({ runBlocking { queueBuilder.play(picked, 35) } }, "act/qb/1/Rock/${DecadeGroup.Nineties.name}/happy")
+        assertSame({ runBlocking { queueBuilder.play(QueueBuilderSelection(decades = setOf(1990)), 35) } }, "act/qb/1//Nineties/")
+        assertEquals(List(2) { picked to 35 } + List(2) { QueueBuilderSelection(decades = setOf(1990)) to 35 }, builds)
         // Last build rebuilds what the last queue was built from, its own length included.
         builtPicks.value = QueueBuilderPicks(QueueBuilderSelection(mains = setOf("Rock")), 60)
         builds.clear()
@@ -210,7 +205,11 @@ class AutoHomeTest {
             "act/smartshuffle/2",
             "act/play/album/2/al1",
             "act/play/album/1/missing",
-            "act/build/genre/1/Jazz",
+            "act/qb/1/Jazz//",
+            "act/qb/2/Rock//",
+            "act/qb/1///",
+            "act/qb/1/Rock//sleepy",
+            "act/build/genre/1/Rock",
             "act/moodradio/1/focus",
         )) {
             assertTrue(id, runCatching { runBlocking(dispatcher) { router.play(id) { error("published $id") } } }.isFailure)
@@ -234,11 +233,9 @@ class AutoHomeTest {
         index = QueueBuilderIndex(listOf(QueueBuilderColumn("Rock", 3, emptyList())), mapOf(1990 to 3L))
         builtPicks.value = QueueBuilderPicks()
         val home = home()
+        // Queue Builder has its own tab now.
         assertEquals(
             listOf(
-                "Queue Builder" to "act/build/last/1",
-                "Queue Builder" to "home/genres",
-                "Queue Builder" to "home/decades",
                 "Pinned" to "playlist/1/pl1",
                 "Pinned" to "artist/1/ar1",
                 "Recently added" to "album/1/al1",
@@ -251,17 +248,13 @@ class AutoHomeTest {
         assertEquals(
             MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_CATEGORY_GRID_ITEM,
             home
-                .first()
+                .first { it.mediaId == "act/smartshuffle/1" }
                 .mediaMetadata.extras
                 ?.getInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_SINGLE_ITEM),
         )
-        assertEquals(AutoArtUris.icon(context, AutoIcon.LastBuild), home.first().mediaMetadata.artworkUri)
 
         moodsConfigured.value = true
-        val withMoods = home().map { it.mediaId }
-        assertTrue(AutoPlayRouter.MOODS in withMoods && AutoPlayRouter.MOOD_RADIO in withMoods)
-        assertEquals(listOf("act/build/genre/1/Rock"), children(AutoPlayRouter.GENRES).map { it.mediaId })
-        assertEquals(listOf("act/build/decades/1/Nineties"), children(AutoPlayRouter.DECADES).map { it.mediaId })
+        assertTrue(AutoPlayRouter.MOOD_RADIO in home().map { it.mediaId })
         assertEquals(listOf("Artist radio"), children("artist/1/ar1").drop(1).take(1).map { it.mediaMetadata.title.toString() })
     }
 
@@ -275,10 +268,70 @@ class AutoHomeTest {
         awaitUntil("offline mode") { controller.offline }
         assertEquals(
             // Both pins have a downloaded song; the album rows and mood tiles need the network.
-            listOf("home/genres", "playlist/1/pl1", "artist/1/ar1", "act/smartshuffle/1", "home/stations"),
+            listOf("playlist/1/pl1", "artist/1/ar1", "act/smartshuffle/1", "home/stations"),
             home().map { it.mediaId },
         )
-        assertEquals(emptyList<MediaItem>(), children(AutoPlayRouter.MOODS))
+        // The Queue Builder keeps its genres (downloads only) but drops the moods.
+        assertEquals(listOf("qb/1/Rock//"), children(AutoPlayRouter.QUEUE_BUILDER).map { it.mediaId })
+    }
+
+    @Test
+    fun queueBuilderTabPicksLikeTheWidgetAndPlaysEveryPick() {
+        seedLibrary(signedIn = true)
+        index =
+            QueueBuilderIndex(
+                listOf(QueueBuilderColumn("Rock", 3, emptyList()), QueueBuilderColumn("R&B, Soul", 2, emptyList())),
+                mapOf(1990 to 3L, 1970 to 1L),
+            )
+        moodsConfigured.value = true
+
+        // Nothing picked: no Play, only the chips, in the widget's order. Each chip opens the page with that chip picked.
+        val start = children(AutoPlayRouter.QUEUE_BUILDER)
+        val rock = "qb/1/Rock//"
+        val soul = "qb/1/R%26B%2C%20Soul//"
+        assertEquals(
+            listOf(rock, soul, "qb/1//Nineties/", "qb/1//Seventies/") + QueueBuilderMood.entries.map { "qb/1///${it.wireName}" },
+            start.map { it.mediaId },
+        )
+        assertEquals(listOf("Genres", "Genres", "Decades", "Decades"), start.take(4).map { it.group() })
+        assertTrue(start.none { it.mediaMetadata.isPlayable == true })
+
+        // Two picks: Play first, titled with them; picked chips carry the check and toggle back off.
+        val page = children("qb/1/R%26B%2C%20Soul/Nineties/")
+        assertEquals("act/qb/1/R%26B%2C%20Soul/Nineties/", page.first().mediaId)
+        assertEquals(
+            "R&B, Soul · 90s",
+            page
+                .first()
+                .mediaMetadata.title
+                .toString(),
+        )
+        assertEquals(AutoArtUris.icon(context, AutoIcon.BuildPlay), page.first().mediaMetadata.artworkUri)
+        assertEquals(true, page.first().mediaMetadata.isPlayable)
+        val soulChip = page.first { it.mediaMetadata.title.toString() == "R&B, Soul" }
+        assertEquals("qb/1//Nineties/", soulChip.mediaId)
+        assertEquals(AutoArtUris.icon(context, AutoIcon.Picked), soulChip.mediaMetadata.artworkUri)
+        assertEquals("qb/1/R%26B%2C%20Soul,Rock/Nineties/", page.first { it.mediaMetadata.title.toString() == "Rock" }.mediaId)
+        assertEquals(
+            AutoArtUris.icon(context, AutoIcon.Genres),
+            page
+                .first {
+                    it.mediaMetadata.title.toString() == "Rock"
+                }.mediaMetadata.artworkUri,
+        )
+
+        // The car asks for single items by id too.
+        assertEquals("R&B, Soul · 90s", item("qb/1/R%26B%2C%20Soul/Nineties/")?.mediaMetadata?.title.toString())
+        assertEquals(page.first().mediaId, item("act/qb/1/R%26B%2C%20Soul/Nineties/")?.mediaId)
+        assertEquals(null, item("qb/2/Rock//"))
+        assertEquals(emptyList<MediaItem>(), children("qb/2/Rock//"))
+
+        // Play builds every pick at once with the remembered length and remembers it; then Last build leads the empty page.
+        builds.clear()
+        runBlocking(dispatcher) { router.play("act/qb/1/R%26B%2C%20Soul/Nineties/") { } }
+        assertEquals(listOf(QueueBuilderSelection(mains = setOf("R&B, Soul"), decades = setOf(1990)) to 35), builds)
+        assertEquals(QueueBuilderPicks(QueueBuilderSelection(mains = setOf("R&B, Soul"), decades = setOf(1990)), 35), builtPicks.value)
+        assertEquals("act/build/last/1", children(AutoPlayRouter.QUEUE_BUILDER).first().mediaId)
     }
 
     @Test
@@ -345,6 +398,8 @@ class AutoHomeTest {
     private fun home(): List<MediaItem> = children(AutoPlayRouter.HOME)
 
     private fun children(parent: String): List<MediaItem> = runBlocking { router.children(context, parent) }
+
+    private fun item(mediaId: String): MediaItem? = runBlocking { router.item(context, mediaId) }
 
     private fun MediaItem.group(): String? = mediaMetadata.extras?.getString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE)
 
