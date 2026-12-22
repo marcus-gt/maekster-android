@@ -680,11 +680,48 @@ class PlaybackController(
         albumId: String,
         ordinal: Long,
         publish: (PlaybackWindow) -> Unit,
+    ) = sessionPlay(listOf(queueRepository.albumEntry(sourceId, albumId)), ordinal, publish)
+
+    /**
+     * The session (Android Auto) twin of [play]: writes the same queue, then hands the window to [publish] for Media3 to
+     * apply instead of applying it here.
+     */
+    internal suspend fun sessionPlay(
+        entries: List<QueueEntry>,
+        startPosition: Long,
+        publish: (PlaybackWindow) -> Unit,
+        disableShuffle: Boolean = false,
+        sourceLabel: String? = null,
     ) = withSessionPlayer(publish) { deliver ->
-        require(sourceRepository.activeSourceIdOnce() == sourceId)
+        requireActiveSource(entries)
         playbackCommandVersion++
         unplayableRun = 0
-        startLocal(listOf(queueRepository.albumEntry(sourceId, albumId)), ordinal, publish = deliver)
+        startLocal(entries, startPosition, disableShuffle, sourceLabel = sourceLabel, publish = deliver)
+    }
+
+    /** The session twin of [shufflePlay]. */
+    internal suspend fun sessionShuffle(
+        entries: List<QueueEntry>,
+        publish: (PlaybackWindow) -> Unit,
+    ) = withSessionPlayer(publish) { deliver ->
+        requireActiveSource(entries)
+        startShuffledLocal(entries, origin = null, publish = deliver)
+    }
+
+    /** The session twin of [playMix]: [sourceLabel] is the stored label the phone's player would pass. */
+    internal suspend fun sessionMix(
+        sourceId: Long,
+        songIds: List<String>,
+        sourceLabel: String,
+        publish: (PlaybackWindow) -> Unit,
+    ) {
+        require(songIds.isNotEmpty())
+        sessionPlay(songIds.map { queueRepository.songEntry(sourceId, it) }, 0, publish, disableShuffle = true, sourceLabel = sourceLabel)
+    }
+
+    private suspend fun requireActiveSource(entries: List<QueueEntry>) {
+        val active = sourceRepository.activeSourceIdOnce()
+        require(entries.isNotEmpty() && entries.all { it.sourceId == active })
     }
 
     internal suspend fun sessionResume(publish: (PlaybackWindow) -> Unit) =
@@ -949,7 +986,15 @@ class PlaybackController(
             }
             return@withLock
         }
-        if (!canStartLibraryEntry(entries.singleOrNull())) return@withLock
+        startShuffledLocal(entries, origin, publish = null)
+    }
+
+    private suspend fun startShuffledLocal(
+        entries: List<QueueEntry>,
+        origin: QueueEntry?,
+        publish: ((PlaybackWindow) -> Unit)?,
+    ) {
+        if (!canStartLibraryEntry(entries.singleOrNull())) return
         val entry = entries.first()
         windowJob?.cancel()
         windowStart = 0
@@ -964,7 +1009,7 @@ class PlaybackController(
         var snap = queueRepository.snapshot()
         if (snap.contextSize == 0L) {
             stopLocked()
-            return@withLock
+            return
         }
         val start = randomIndex(snap.contextSize, avoid)
         queueRepository.setShuffle(pinnedSeed(snap.contextSize, start))
@@ -973,7 +1018,7 @@ class PlaybackController(
         queueRepository.setCursor(0)
         snap = queueRepository.snapshot()
         this@PlaybackController.snapshot = snap
-        loadWindow(0, autoplay = true, playlistStart = entries.singleOrNull())
+        loadWindow(0, autoplay = publish == null, playlistStart = entries.singleOrNull(), publish = publish)
     }
 
     private fun randomIndex(

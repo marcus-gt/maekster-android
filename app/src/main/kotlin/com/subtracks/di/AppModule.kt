@@ -537,6 +537,20 @@ fun appModule(
     }
     single { SmartShuffle(get<SubtracksDatabase>().mixDao()) }
     single { QueueBuilder(get<SubtracksDatabase>().mixDao()) }
+    // What the Android Auto Home offers and starts (AA-03): the phone's own players and Queue Builder state.
+    single {
+        val preferences = get<UserPreferences>()
+        com.subtracks.playback.AutoMixes(
+            queueBuilder = get(),
+            smartShuffle = get(),
+            instantMix = get(),
+            moodRadio = get(),
+            index = get<QueueBuilder>()::index,
+            picks = preferences::queueBuilderPicks,
+            builtPicks = preferences::queueBuilderBuiltPicks,
+            moodsConfigured = { id -> get<AudioMuseConfiguration>().observe(id).map { it.available } },
+        )
+    }
     // One limiter for every MusicBrainz feature: together they stay at MusicBrainz' one request per second.
     single { MusicBrainzRateLimiter() }
     single<MusicBrainz> { OkHttpMusicBrainz(get()) }

@@ -45,26 +45,7 @@ internal open class AutoLibraryCallback(
             return Futures.immediateFuture(LibraryResult.ofItem(browseItem("root", context.getString(R.string.app_name)), null))
         }
         return request { publish ->
-            val parent =
-                when {
-                    mediaId == "home" || mediaId == "library" -> {
-                        "root"
-                    }
-
-                    mediaId.startsWith("act/play/") -> {
-                        mediaId.removePrefix("act/play/")
-                    }
-
-                    mediaId.startsWith("song/") -> {
-                        val parts = mediaId.split('/')
-                        if (parts.size == 6) "album/${parts[1]}/${parts[4]}" else null
-                    }
-
-                    else -> {
-                        "home"
-                    }
-                }
-            val item = parent?.let { router.children(context, it) }?.firstOrNull { it.mediaId == mediaId }
+            val item = router.item(context, mediaId)
             publish(if (item == null) LibraryResult.ofError(SessionError.ERROR_BAD_VALUE) else LibraryResult.ofItem(item, null))
         }
     }

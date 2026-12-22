@@ -14,7 +14,10 @@ class SmartShufflePlayer internal constructor(
     private val start: (sourceId: Long, songIds: List<String>) -> Unit,
 ) {
     /** False when there is nothing to play: no server, an empty library, or no downloads while offline. */
-    suspend fun play(): Boolean {
+    suspend fun play(): Boolean = play { sourceId, songIds -> start(sourceId, songIds) }
+
+    /** As [play], but the mix starts through [start] (Android Auto hands it to its session). */
+    internal suspend fun play(start: suspend (sourceId: Long, songIds: List<String>) -> Unit): Boolean {
         val sourceId = activeSourceId() ?: return false
         val offline = downloadedOnly()
         val songIds = mix.build(sourceId, downloadedOnly = offline)

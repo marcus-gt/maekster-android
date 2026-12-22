@@ -89,7 +89,7 @@ class CastPlaybackServiceTest {
             try {
                 val albums = browser.getChildren("home", 0, 10, null)
                 await { albums.isDone }
-                val album = requireNotNull(albums.get().value).single()
+                val album = requireNotNull(albums.get().value).first { it.mediaId == "album/1/a%2Fb" }
                 assertEquals("Record", album.mediaMetadata.title)
                 val cover = AutoArtUris.cover(service, 1, "cv/1")
                 assertEquals(cover, album.mediaMetadata.artworkUri)
@@ -99,8 +99,8 @@ class CastPlaybackServiceTest {
                 val rows = browser.getChildren(album.mediaId, 0, 10, null)
                 await { rows.isDone }
                 val tracks = requireNotNull(rows.get().value)
-                assertEquals(listOf("Play", "First", "Second"), tracks.map { it.mediaMetadata.title })
-                assertEquals(listOf(null, cover, cover), tracks.map { it.mediaMetadata.artworkUri })
+                assertEquals(listOf("Play", "Shuffle", "First", "Second"), tracks.map { it.mediaMetadata.title })
+                assertEquals(listOf(null, null, cover, cover), tracks.map { it.mediaMetadata.artworkUri })
                 assertFalse(playback.ready.value)
                 var transitions = 0
                 session.player.addListener(

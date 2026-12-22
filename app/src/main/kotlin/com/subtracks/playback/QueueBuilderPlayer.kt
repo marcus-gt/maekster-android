@@ -29,6 +29,13 @@ class QueueBuilderPlayer internal constructor(
     suspend fun play(
         selection: QueueBuilderSelection,
         length: Int,
+    ): QueueBuilderOutcome = play(selection, length) { sourceId, songIds -> start(sourceId, songIds) }
+
+    /** As [play], but the built queue starts through [start] (Android Auto hands it to its session). */
+    internal suspend fun play(
+        selection: QueueBuilderSelection,
+        length: Int,
+        start: suspend (sourceId: Long, songIds: List<String>) -> Unit,
     ): QueueBuilderOutcome {
         val sourceId = activeSourceId() ?: return QueueBuilderOutcome(false)
         val offline = downloadedOnly()

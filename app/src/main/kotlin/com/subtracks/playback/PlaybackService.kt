@@ -46,12 +46,15 @@ import com.subtracks.data.source.StarType
 import com.subtracks.log.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -83,9 +86,9 @@ class PlaybackService : MediaLibraryService() {
     private val gainProcessor: ReplayGainProcessor = ReplayGainProcessor { replayGain.applyItem(it) }
     private val replayGain: ReplayGainController = ReplayGainController { gainProcessor.setLinearGain(it) }
 
-    private fun libraryCallback(): MediaLibrarySession.Callback {
-        val koin = GlobalContext.get()
-        val router = AutoPlayRouter(koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
+    private var homeChangesJob: Job? = null
+
+    private fun libraryCallback(router: AutoPlayRouter): MediaLibrarySession.Callback {
         return object : AutoLibraryCallback(this, scope, router) {
             override fun onConnect(
                 session: MediaSession,
@@ -194,9 +197,10 @@ class PlaybackService : MediaLibraryService() {
                 SingletonImageLoader.get(this),
             )
         artworkLoader = loader
+        val router = AutoPlayRouter(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
         session =
             MediaLibrarySession
-                .Builder(this, player, libraryCallback())
+                .Builder(this, player, libraryCallback(router))
                 .setSessionActivity(
                     PendingIntent.getActivity(
                         this,
@@ -208,6 +212,8 @@ class PlaybackService : MediaLibraryService() {
                 ).setBitmapLoader(loader)
                 .build()
                 .also(::addSession)
+        // Tell a connected car to reload Home, debounced so the grid doesn't reorder under the driver's finger.
+        homeChangesJob = scope.launch { notifyHomeChanges(router) }
 
         val target = koin.get<PlaybackController>().target
         val cast = koin.get<CastSession>()
@@ -255,6 +261,15 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
+
+    @kotlin.OptIn(FlowPreview::class)
+    private suspend fun notifyHomeChanges(router: AutoPlayRouter) {
+        router
+            .homeChanges()
+            .drop(1)
+            .debounce(HOME_CHANGE_DEBOUNCE_MS)
+            .collect { session?.notifyChildrenChanged(AutoPlayRouter.HOME, 0, null) }
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (session == null || taskRemovalJob?.isActive == true) return
@@ -351,6 +366,7 @@ class PlaybackService : MediaLibraryService() {
     private fun releaseSession() {
         targetJob?.cancel()
         castStarJob?.cancel()
+        homeChangesJob?.cancel()
         starJob?.cancel()
         historySampling?.cancel()
         if (phonePlayer === localPlayer) phonePlayer = null
@@ -372,6 +388,9 @@ class PlaybackService : MediaLibraryService() {
 
     companion object {
         private const val CAST_SWIPE_PAUSE_TIMEOUT_MS = 1_000L
+
+        /** At least 5 s (spec §4), so a play that bumps Recently played doesn't reshuffle Home at once. */
+        private const val HOME_CHANGE_DEBOUNCE_MS = 5_000L
 
         internal var phonePlayer: Player? = null
             private set
