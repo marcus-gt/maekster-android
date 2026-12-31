@@ -141,7 +141,7 @@ class CastPlaybackServiceTest {
     }
 
     @Test
-    fun aColdBrowserGetsThreeTabsAndTheSavedQueuePausedSoTheCarCanResumeIt() =
+    fun aColdBrowserGetsHomeAndLibraryTabsAndTheSavedQueuePausedSoTheCarCanResumeIt() =
         withService { service, session, _, _, playback, _ ->
             assertEquals(true, session is MediaLibrarySession)
             setOnline()
@@ -165,8 +165,8 @@ class CastPlaybackServiceTest {
                 val tabs = browser.getChildren(requireNotNull(root.get().value).mediaId, 0, 10, null)
                 await { tabs.isDone }
                 val items = requireNotNull(tabs.get().value)
-                assertEquals(listOf("home", "queuebuilder", "library"), items.map { it.mediaId })
-                assertEquals(listOf(true, true, true), items.map { it.mediaMetadata.isBrowsable })
+                assertEquals(listOf("home", "library"), items.map { it.mediaId })
+                assertEquals(listOf(true, true), items.map { it.mediaMetadata.isBrowsable })
                 await { playback.ready.value && session.player.currentMediaItem?.mediaId == "present" }
                 assertFalse(session.player.playWhenReady)
                 assertEquals(1, session.player.mediaItemCount)

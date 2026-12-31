@@ -16,7 +16,6 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.subtracks.R
-import com.subtracks.data.audiomuse.QueueBuilderMood
 import com.subtracks.data.audiomuse.RadioMood
 import com.subtracks.data.db.SubtracksDatabase
 import com.subtracks.data.model.CoverArtRef
@@ -88,28 +87,13 @@ internal object AutoArtUris {
             .build()
 }
 
-/**
- * The monochrome icons of the car's action tiles (AA-03), the same symbols the phone uses for each action. A genre tile
- * uses [Genres], a decade tile [Decades].
- */
+/** The monochrome icons of the car's action tiles (AA-03), the same symbols the phone uses for each action. */
 internal enum class AutoIcon(
     @param:DrawableRes val drawable: Int,
 ) {
-    LastBuild(R.drawable.ic_auto_replay),
-    BuildPlay(R.drawable.ic_auto_play_arrow),
-    Picked(R.drawable.ic_auto_check_circle),
-    Genres(R.drawable.ic_auto_category),
-    Decades(R.drawable.ic_auto_calendar_month),
-    Moods(R.drawable.ic_auto_mood),
     SmartShuffle(R.drawable.ic_auto_shuffle),
     ArtistRadio(R.drawable.ic_auto_person),
     MoodRadio(R.drawable.ic_auto_radio),
-    MoodHappy(R.drawable.ic_auto_mood),
-    MoodSad(R.drawable.ic_auto_mood_bad),
-    MoodRelaxed(R.drawable.ic_widget_mood_chill),
-    MoodAggressive(R.drawable.ic_widget_mood_energetic),
-    MoodParty(R.drawable.ic_auto_celebration),
-    MoodDanceable(R.drawable.ic_auto_music_note),
     RadioNight(R.drawable.ic_widget_mood_night),
     RadioEnergetic(R.drawable.ic_widget_mood_energetic),
     RadioWorkout(R.drawable.ic_widget_mood_workout),
@@ -118,16 +102,6 @@ internal enum class AutoIcon(
     ;
 
     companion object {
-        fun of(mood: QueueBuilderMood): AutoIcon =
-            when (mood) {
-                QueueBuilderMood.HAPPY -> MoodHappy
-                QueueBuilderMood.SAD -> MoodSad
-                QueueBuilderMood.RELAXED -> MoodRelaxed
-                QueueBuilderMood.AGGRESSIVE -> MoodAggressive
-                QueueBuilderMood.PARTY -> MoodParty
-                QueueBuilderMood.DANCEABLE -> MoodDanceable
-            }
-
         fun of(mood: RadioMood): AutoIcon =
             when (mood) {
                 RadioMood.NIGHT -> RadioNight

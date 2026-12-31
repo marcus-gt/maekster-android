@@ -60,8 +60,6 @@
     <string name="navigation_back">Back</string>
     <string name="scroll_to_top">Scroll to top</string>
     <string name="auto_open_phone">Open maekster on your phone</string>
-    <!-- Android Auto Home: the Queue Builder tile that rebuilds from the picks of the last built queue. -->
-    <string name="auto_last_build">Last build</string>
     <!-- Android Auto Home: the group with Smart shuffle, Artist radio and Mood radio. -->
     <string name="auto_radio">Radio</string>
     <string name="navigation_tabs_home">Home</string>

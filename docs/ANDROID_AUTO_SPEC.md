@@ -11,7 +11,7 @@ A simple, driver-safe way to start and steer music from the car. Artwork-first, 
 - **Go with the grain.** Use the standard Android Auto media browser (`MediaLibraryService`). The car draws the UI; we only
   supply a tree of items. No custom car UI.
 - **Reuse, don't rebuild.** Every shelf uses the query the phone or widgets already use, and every play action calls an existing
-  player (`PlaybackController`, `QueueBuilderPlayer`, `SmartShufflePlayer`, `InstantMixPlayer`, `MoodRadioPlayer`). No new
+  player (`PlaybackController`, `SmartShufflePlayer`, `InstantMixPlayer`, `MoodRadioPlayer`). No new
   ranking, mix or queue logic.
 - **Browsing is offline-first.** Building any node reads Room only. Only explicit play actions may call the server (D9).
 - **Few levels.** Every piece of music is reachable within 3 taps from a tab.
@@ -19,9 +19,8 @@ A simple, driver-safe way to start and steer music from the car. Artwork-first, 
 ## 2. Scope
 
 **In v1**
-- Three tabs: **Home**, **Queue builder** and **Library** (AA-03b, owner decision 22 Dec 2026 after a real drive).
+- Two tabs: **Home** and **Library**.
 - Home groups, in the owner's order: 1 Pinned, 2 Recently added, 3 Recently played, 4 Radio.
-- Queue builder works like the widget: pick one or more genres, decades and moods, then Play builds one queue.
 - Library: Playlists, Albums, Artists, plus "Current album" and "Current artist" rows while something plays.
 - Now Playing: heart (exists) and a new Instant Mix button for the playing track.
 - Album, artist and generated tile artwork everywhere.
@@ -31,6 +30,11 @@ A simple, driver-safe way to start and steer music from the car. Artwork-first, 
 - Like and Instant Mix buttons on every track row (custom browse actions). Google documents these for Android Automotive OS and
   does not say which Android Auto versions render them. AA-01 runs a quick check on the DHU and records the result.
 - Tappable album or artist text on Now Playing. Android Auto draws that screen and does not support it.
+- **Queue builder: removed (AA-03c, owner decision 31 Dec 2026).** The owner wants it only as one screen of compact
+  toggle buttons, like the widget. The media browse screens have no toggles, so every pick opened a new page and a
+  selection took 5-6 screens of scrolling, which is unsafe while driving. Pills exist only as Chips in the Car App Library
+  1.9 alpha, inside templated media apps (beta, behind a developer flag), which would replace the whole car UI. Revisit
+  only if that becomes stable. AA-03 and AA-03b (commits `5b7cdd77`, `e594d6a2`) hold the removed code.
 - A Radio tab, Discover tab, Favorites, Genres, Downloaded and Songs nodes.
 - Android Automotive OS, Car App Library (templated) UI, Song Path, Wrapped, lyrics, playlist editing.
 
@@ -42,8 +46,8 @@ A simple, driver-safe way to start and steer music from the car. Artwork-first, 
    (browsable vs playable children): list, grid, category-list, category-grid.
 3. Artwork must be a `content://` or `android.resource://` URI. No `http(s)`. Hence the provider in section 6.
 4. No pagination. Keep nodes small: shelves of 6 to 12 tiles, lists capped at 100, A-Z buckets for big lists.
-5. Driver safety: no text input and no toggle controls. Everything is a tap. Queue builder picks are pages: a chip
-   opens the same page with that chip toggled (picks carried in the id), so Back undoes a pick and browsing saves nothing.
+5. Driver safety: no text input and no toggle controls. Everything is a tap. Anything that needs several picks before
+   Play does not belong in the car (this is why the Queue builder was removed).
 6. Non-Play installs (F-Droid, GitHub, Obtainium) only appear after the user enables Android Auto developer settings >
    Unknown sources. Document it in the README.
 7. CLAUDE.md's GMS rule holds: the integration is a manifest entry plus a Media3 service. No Play Services dependency.
@@ -66,13 +70,6 @@ Home                                      [grid]
 ├─ "Recently played"  6 album tiles + [More >]
 └─ "Radio"            [Smart shuffle] [Artist radio >] [Mood radio >]
 
-Queue builder                             [category grid]
-├─ [Play · Jazz · 90s] once something is picked, else [Last build] when there is one
-├─ "Genres"   the widget's top 5 main genres (never Other)
-├─ "Decades"  the widget's decade groups that the library has
-└─ "Moods"    six moods, hidden offline or without AudioMuse
-   ids: qb/<src>/<genres>/<decades>/<moods> (comma lists), Play is act/qb/...
-
 Library                                   [list for text rows, grid for albums/artists/playlists]
 ├─ [Current album]  [Current artist]      only while something plays
 ├─ Playlists        most recently changed first, as on Home
@@ -84,9 +81,6 @@ Library                                   [list for text rows, grid for albums/a
 |---|---|
 | Album / playlist tile | Opens `Play`, `Shuffle`, then tracks. A track plays the album or playlist from that track (`playAlbum(src, id, ordinal)` / `playPlaylist`), as on the phone (UX-29). |
 | Artist tile | Opens `Shuffle`, `Artist radio`, then the artist's albums. |
-| Last build | Rebuilds from the remembered `QueueBuilderPicks`. Hidden when there are none. |
-| Genre / decade / mood chip | Opens the Queue builder page with that chip toggled; picked chips show a check. Main genres only, no sub-genres (owner decision, 20 Dec). |
-| Play (Queue builder) | `QueueBuilderPlayer.play(picks still in the library, remembered length)`, as the widget's Play; becomes Last build. |
 | Smart shuffle | `SmartShufflePlayer.play()` |
 | Artist radio | `MixDao.stationArtists` as playable artist tiles -> `InstantMixPlayer.playArtistRadio` |
 | Mood radio | Mood tiles -> `MoodRadioPlayer.play` |
@@ -94,9 +88,9 @@ Library                                   [list for text rows, grid for albums/a
 
 Rules:
 - Reuse the exact queries of Home and the widgets (`AlbumShelf` in `widget/AlbumShelfWidget.kt`, `LibraryRepository`
-  recently-played / recently-added, `PinDao.resolvedPins` / `downloadedPins`, `MixDao.stationArtists`, the widget's Queue Builder
-  sets). The car must show what the phone shows.
-- Moods and Mood radio are hidden offline or without AudioMuse, the same rule as the widgets. Offline mode shows downloaded
+  recently-played / recently-added, `PinDao.resolvedPins` / `downloadedPins`, `MixDao.stationArtists`). The car must show
+  what the phone shows.
+- Mood radio is hidden offline or without AudioMuse, the same rule as the widgets. Offline mode shows downloaded
   content only, through the same downloaded variants the phone uses.
 - Hide empty groups. No server configured or a server that needs sign-in: one non-playable item, "Open maekster on your phone".
 - A-Z buckets reuse `LetterBuckets.kt` and honour `SortNameMode`.
@@ -123,7 +117,7 @@ for the heart:
   and the disk cache keyed by `CoverArtRef.cacheKey` already exist), writes a small JPEG (about 320 px) to the cache dir and
   returns a read-only descriptor. Off the main thread, bounded, never throws; unknown ids get a placeholder.
 - Artist tiles use the existing `resolveArtistArt` chain (server image, opt-in external image, cover collage).
-- Action tiles (Last build, Smart shuffle, Artist radio, Mood radio, each genre, decade and mood): vector drawables served as
+- Action tiles (Smart shuffle, Artist radio, Mood radio and each radio mood): vector drawables served as
   `android.resource://` URIs, shown with the category-grid style. No bitmap generation.
 - Note the provider in `PRIVACY.md`.
 
@@ -146,7 +140,7 @@ context. Every Auto-started play must go through the existing players and `Playb
   - **B:** `onSetMediaItems` hands the id to the router and returns a result the session applies as a no-op. Only if the spike
     shows Media3 allows that without clearing the player or erroring in the car.
   - Tell the two kinds of item apart: the app's own items carry stream URIs, Auto's carry only a `mediaId`.
-- Acceptance: an album, a mid-album track, a Queue builder tile, smart shuffle and resume each leave the queue tables exactly as
+- Acceptance: an album, a mid-album track, smart shuffle and resume each leave the queue tables exactly as
   the same action on the phone would, with gapless transitions intact and no double load.
 - Failures (empty mix, wrong server, no network for a mood radio) reach the driver as a short localized message, reusing
   `mix_empty`, `mix_failed` and the `mood_radio_*` strings. Mood builds can take a few seconds: show buffering, not silence.
@@ -171,7 +165,8 @@ the change.
 | AA-01 | Spike (section 7), service conversion, cold start, manifest, a stub tree with one real album. 15-minute DHU check of one custom browse action on a stub track, result recorded for later. | DHU lists maekster; the stub album plays through `PlaybackController`; resume after force-stop works; phone behaviour unchanged (existing tests green) |
 | AA-02 | Artwork provider and action icons | Tests: no credential in any URI, placeholder for unknown ids, offline from disk cache. Covers show on the DHU |
 | AA-03 | Home: the five groups and their play routing | Each tap gives the same queue state as on the phone (tests with `FakePlayer`); groups hide correctly offline, without AudioMuse, without a server |
-| AA-03b | Queue builder tab: multi-pick chips as pages, Play builds every pick (owner feedback after a drive) | Play gives the same queue as the widget's Play with the same picks; picks never saved while browsing; DHU check of the pick flow |
+| AA-03b | Queue builder tab: multi-pick chips as pages, Play builds every pick (owner feedback after a drive) | Done, then removed by AA-03c |
+| AA-03c | Remove the Queue builder from the car: too many screens per pick to be safe while driving (owner decision 31 Dec) | Root has Home and Library only; old Queue builder ids return nothing and start nothing |
 | AA-04 | Library: playlists, albums and artists with A-Z buckets, current album and artist rows | No node over 100 items, no full-table load (check with `queryTiming` on a large mirror) |
 | AA-05 | Now Playing Instant Mix button, error states, README (unknown sources), `PRIVACY.md`, release-readiness notes. Voice search (`onGetSearchResult` / `playFromSearch` through the local FTS5 search) if time allows | Mix starts from the playing song, online and offline; messages localized; docs updated |
 
