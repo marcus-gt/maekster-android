@@ -340,7 +340,7 @@ internal fun queueMediaItem(
             .setTitle(item.title)
             .setArtist(item.artist)
             .setAlbumTitle(item.album)
-            .setArtworkUri(item.coverArtId?.takeIf { it.isNotEmpty() }?.let(CoverArtArtwork::uri))
+            .setArtworkUri(item.coverArtId?.takeIf { it.isNotEmpty() }?.let { CoverArtArtwork.uri(it, item.sourceId) })
             .setDurationMs(item.durationMs)
             .setIsBrowsable(false)
             .setIsPlayable(true)
