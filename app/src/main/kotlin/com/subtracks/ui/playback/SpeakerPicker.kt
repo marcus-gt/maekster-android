@@ -43,6 +43,7 @@ import com.subtracks.data.musicassistant.MaPlayer
 import com.subtracks.data.musicassistant.canJoin
 import com.subtracks.data.musicassistant.canTakeGroupMembers
 import com.subtracks.playback.PlaybackTarget
+import com.subtracks.playback.inputLabel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -230,10 +231,7 @@ private fun speakerStatus(player: MaPlayer): String =
         }
 
         player.onOtherSource -> {
-            stringResource(
-                R.string.cast_speaker_input_in_use,
-                player.currentMedia?.title ?: player.activeSource.orEmpty(),
-            )
+            stringResource(R.string.cast_speaker_input_in_use, player.inputLabel)
         }
 
         player.playbackState == MaPlaybackState.Playing -> {

@@ -222,6 +222,11 @@ class HomeViewModel(
         if (syncManager.status.value !is SyncStatus.Running) syncManager.requestSync()
     }
 
+    /** Quietly brings "Recently played" up to date (throttled; no spinner, failures logged only). */
+    fun refreshRecentPlays() {
+        syncManager.refreshRecentPlays()
+    }
+
     private data class PlayRows(
         val recentAlbums: List<Album>,
         val recentArtists: List<Artist>,

@@ -240,13 +240,14 @@ class CastSessionTest {
             runCurrent()
             f.fake.updatePlayer("speaker") { it.copy(syncedTo = "leader", displayName = "Changed during outage") }
             f.failedConnects = 1
-            assertEquals(CastConnectionState.Unreachable, f.session.connection.value)
+            // Within the grace period a drop reads as reconnecting, not as an unreachable server.
+            assertEquals(CastConnectionState.Connecting, f.session.connection.value)
             assertNull(f.session.queue.value)
             tick(999)
             assertEquals(1, f.connects)
             tick(11)
             assertEquals(2, f.connects)
-            assertEquals(CastConnectionState.Unreachable, f.session.connection.value)
+            assertEquals(CastConnectionState.Connecting, f.session.connection.value)
             tick(1_999)
             assertEquals(2, f.connects)
             tick(111)
@@ -270,7 +271,7 @@ class CastSessionTest {
         }
 
     @Test
-    fun networkLossAndSameAvailabilityRouteChangeRestartTheConnection() =
+    fun networkLossDisconnectsAndASameAvailabilityReportChecksTheSocketInsteadOfReplacingIt() =
         runTest {
             val f = Fixture(this)
             f.session.setSpeakerTarget("speaker")
@@ -283,11 +284,53 @@ class CastSessionTest {
 
             f.network.emit(true)
             tick(10)
+            assertEquals(2, f.connects)
+            assertEquals(CastConnectionState.Connected, f.session.connection.value)
+
+            // A healthy socket survives a repeated report: one check, no reconnect, no re-read.
+            f.network.emit(true)
             f.network.emit(true)
             tick(10)
-            assertEquals(3, f.connects)
-            assertEquals(3, f.fake.commands.count { it == "players/all" })
-            assertEquals(3, f.fake.commands.count { it == "player_queues/get speaker" })
+            assertEquals(2, f.connects)
+            assertEquals(1, f.fake.commands.count { it == "info" })
+            assertEquals(2, f.fake.commands.count { it == "players/all" })
+            assertEquals(CastConnectionState.Connected, f.session.connection.value)
+        }
+
+    @Test
+    fun aSameAvailabilityReportReplacesASocketThatStoppedAnswering() =
+        runTest {
+            val f = Fixture(this)
+            f.session.setSpeakerTarget("speaker")
+            tick(10)
+            f.fake.unresponsive = true
+            f.network.emit(true)
+            tick(2_999)
+            assertEquals(1, f.connects)
+            assertEquals(CastConnectionState.Connected, f.session.connection.value)
+            f.fake.unresponsive = false
+            tick(11)
+            assertEquals(2, f.connects)
+            assertEquals(CastConnectionState.Connected, f.session.connection.value)
+            assertEquals(2, f.fake.commands.count { it == "player_queues/get speaker" })
+        }
+
+    @Test
+    fun aNetworkReportDuringABackoffRetriesAtOnce() =
+        runTest {
+            val f = Fixture(this)
+            f.session.setSpeakerTarget("speaker")
+            tick(10)
+            f.failedConnects = 5
+            f.fake.dropConnection()
+            tick(32_000)
+            assertEquals(6, f.connects)
+
+            f.network.emit(true)
+            runCurrent()
+            assertEquals(7, f.connects)
+            tick(10)
+            assertEquals(CastConnectionState.Connected, f.session.connection.value)
         }
 
     @Test
@@ -299,10 +342,13 @@ class CastSessionTest {
             val speakers = f.session.players.value
             assertEquals(2, speakers.size)
 
+            // A socket that stops answering a check is replaced at once, without a backoff.
             val pendingPlayers = CompletableDeferred<Unit>()
             f.playerRead = pendingPlayers
+            f.fake.unresponsive = true
             f.network.emit(true)
-            tick(150)
+            tick(3_150)
+            assertEquals(2, f.connects)
             assertEquals(CastConnectionState.Connecting, f.session.connection.value)
             assertEquals(emptyMap<String, MaPlayer>(), f.session.playerSnapshot.value)
             assertEquals(speakers, f.session.players.value)
@@ -312,6 +358,135 @@ class CastSessionTest {
             assertEquals(CastConnectionState.Connected, f.session.connection.value)
             assertEquals(speakers, f.session.players.value)
         }
+
+    @Test
+    fun openingTheAppChecksAHealthySocketWithoutReconnecting() =
+        runTest {
+            val f = Fixture(this)
+            f.session.setSpeakerTarget("speaker")
+            tick(10)
+            val states = recordStates(f)
+            f.session.setForeground(true)
+            tick(10)
+            f.session.setForeground(false)
+            f.session.setForeground(true)
+            tick(10)
+            assertEquals(1, f.connects)
+            assertEquals(2, f.fake.commands.count { it == "info" })
+            assertEquals(listOf(CastConnectionState.Connected), states)
+        }
+
+    @Test
+    fun openingTheAppReplacesADeadSocketWithinTheCheckTimeout() =
+        runTest {
+            val f = Fixture(this)
+            f.session.setSpeakerTarget("speaker")
+            tick(10)
+            f.fake.unresponsive = true
+            f.session.setForeground(true)
+            tick(2_999)
+            assertEquals(1, f.connects)
+            f.fake.unresponsive = false
+            tick(11)
+            assertEquals(2, f.connects)
+            assertEquals(CastConnectionState.Connected, f.session.connection.value)
+        }
+
+    @Test
+    fun openingTheAppDuringALongBackoffRetriesAtOnceAndResetsIt() =
+        runTest {
+            val f = Fixture(this)
+            f.session.setSpeakerTarget("speaker")
+            tick(10)
+            f.failedConnects = 6
+            f.fake.dropConnection()
+            // Backoffs of 1, 2, 4, 8 and 16 s: the sixth attempt fails at 31 s and waits 30 s.
+            tick(32_000)
+            assertEquals(6, f.connects)
+            assertEquals(CastConnectionState.Unreachable, f.session.connection.value)
+
+            f.session.setForeground(true)
+            runCurrent()
+            assertEquals(7, f.connects)
+            assertEquals(CastConnectionState.Connecting, f.session.connection.value)
+            tick(10)
+            // That attempt failed too; the backoff starts again at 1 s.
+            tick(1_000)
+            assertEquals(8, f.connects)
+            tick(10)
+            assertEquals(CastConnectionState.Connected, f.session.connection.value)
+        }
+
+    @Test
+    fun openingTheAppTriesOnceWhenTheNetworkReportIsStuckAtFalse() =
+        runTest {
+            val f = Fixture(this)
+            f.session.setSpeakerTarget("speaker")
+            tick(10)
+            f.network.emit(false)
+            tick(40_000)
+            assertEquals(1, f.connects)
+            assertEquals(CastConnectionState.Unreachable, f.session.connection.value)
+
+            f.session.setForeground(true)
+            tick(10)
+            assertEquals(2, f.connects)
+            assertEquals(CastConnectionState.Connected, f.session.connection.value)
+            // The stale report alone doesn't close the socket it just opened; a new loss does.
+            tick(40_000)
+            assertEquals(CastConnectionState.Connected, f.session.connection.value)
+            f.network.emit(false)
+            runCurrent()
+            assertEquals(MaConnectionState.Disconnected(), f.fake.connection.value)
+            tick(40_000)
+            assertEquals(2, f.connects)
+        }
+
+    @Test
+    fun aShortDropNeverShowsUnreachableAndALongOneShowsItOnceAndKeepsIt() =
+        runTest {
+            val f = Fixture(this)
+            f.session.setSpeakerTarget("speaker")
+            tick(10)
+            val short = recordStates(f)
+            f.failedConnects = 1
+            f.fake.dropConnection()
+            tick(4_000)
+            assertEquals(3, f.connects)
+            assertEquals(
+                listOf(CastConnectionState.Connected, CastConnectionState.Connecting, CastConnectionState.Connected),
+                short.distinctConsecutive(),
+            )
+
+            val long = recordStates(f)
+            f.failedConnects = 4
+            f.fake.dropConnection()
+            tick(4_999)
+            assertEquals(CastConnectionState.Connecting, f.session.connection.value)
+            tick(1)
+            assertEquals(CastConnectionState.Unreachable, f.session.connection.value)
+            // Three more failed retries keep it steady; the attempt after the 16 s backoff connects.
+            tick(30_000)
+            assertEquals(8, f.connects)
+            assertEquals(
+                listOf(
+                    CastConnectionState.Connected,
+                    CastConnectionState.Connecting,
+                    CastConnectionState.Unreachable,
+                    CastConnectionState.Connected,
+                ),
+                long.distinctConsecutive(),
+            )
+        }
+
+    private fun TestScope.recordStates(f: Fixture): List<CastConnectionState> {
+        val states = mutableListOf<CastConnectionState>()
+        backgroundScope.launch { f.session.connection.collect { states += it } }
+        runCurrent()
+        return states
+    }
+
+    private fun List<CastConnectionState>.distinctConsecutive() = filterIndexed { index, state -> index == 0 || this[index - 1] != state }
 
     @Test
     fun speakerEventsDebounceRedrawsButImmediatelyRouteTheQueue() =

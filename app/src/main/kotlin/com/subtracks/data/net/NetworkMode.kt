@@ -110,6 +110,13 @@ fun networkAvailable(context: Context): Flow<Boolean> {
                     network: Network,
                     capabilities: NetworkCapabilities,
                 ) = push()
+
+                // API 29+. While blocked (a background restriction), activeNetwork is null, so hasNetwork() says no;
+                // the unblock arrives only here, without onAvailable or onCapabilitiesChanged.
+                override fun onBlockedStatusChanged(
+                    network: Network,
+                    blocked: Boolean,
+                ) = push()
             }
         val registered = runCatching { connectivity?.registerDefaultNetworkCallback(callback) }.isSuccess
         // A VPN can stay the default network while Wi-Fi or mobile data come and go under it.

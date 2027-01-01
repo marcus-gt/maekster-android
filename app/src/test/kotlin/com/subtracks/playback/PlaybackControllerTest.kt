@@ -29,6 +29,7 @@ import com.subtracks.data.model.Source
 import com.subtracks.data.musicassistant.CastQueueMapper
 import com.subtracks.data.musicassistant.CastSession
 import com.subtracks.data.musicassistant.FakeMusicAssistantApi
+import com.subtracks.data.musicassistant.MaCurrentMedia
 import com.subtracks.data.musicassistant.MaPlaybackState
 import com.subtracks.data.musicassistant.MaPlayer
 import com.subtracks.data.musicassistant.MaQueueOption
@@ -730,8 +731,12 @@ class PlaybackControllerTest {
     }
 
     @Test
-    fun stoppingCastingPausesTheSpeakerWithoutReplacingOrPlayingThePhoneQueue() {
-        val (casting, fake) = castFixture()
+    fun stoppingCastingPausesTheSpeakerAndTakesItsQueueToThePhoneWithoutPlayingOrUngrouping() {
+        val (casting, fake) =
+            castFixture(
+                MaPlayer("speaker", groupMembers = listOf("speaker", "member")),
+                MaPlayer("member", syncedTo = "speaker"),
+            )
         casting.playSong(1, "s1")
         await { handle.isPlaying }
         casting.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
@@ -744,13 +749,20 @@ class PlaybackControllerTest {
         runBlocking { withContext(dispatcher) { fake.commands.clear() } }
 
         casting.stopCasting()
-        await { casting.target.value == PlaybackTarget.Phone }
+        await { casting.target.value == PlaybackTarget.Phone && handle.currentItem?.id == "s2" }
         assertFalse(handle.playWhenReady)
-        assertEquals("s1", handle.currentItem?.id)
-        assertEquals(listOf("player_queues/pause speaker"), fake.commands)
+        assertEquals(listOf("player_queues/pause speaker"), speakerCommands(fake))
+        assertEquals(
+            listOf("speaker", "member"),
+            casting.castSession
+                ?.playerSnapshot
+                ?.value
+                ?.get("speaker")
+                ?.groupMembers,
+        )
         runBlocking {
             assertEquals(
-                "s1",
+                "s2",
                 queues
                     .snapshot()
                     .entries
@@ -759,6 +771,76 @@ class PlaybackControllerTest {
             )
             assertNull(prefs.musicAssistantSpeaker().first())
         }
+    }
+
+    private fun castThenSwitchToTv(
+        casting: PlaybackController,
+        fake: FakeMusicAssistantApi,
+    ) {
+        casting.selectPlaybackTarget(PlaybackTarget.Speaker("speaker"))
+        await { casting.castSession?.queue?.value != null }
+        casting.playSong(1, "s2")
+        await {
+            casting.state.value.item
+                ?.id == "s2"
+        }
+        runBlocking {
+            withContext(dispatcher) {
+                fake.switchToInput("speaker", "xdynamic-Source1", MaCurrentMedia(null, "TV", null, null, null, null, null))
+                fake.commands.clear()
+            }
+        }
+        await {
+            casting.castSession
+                ?.playerSnapshot
+                ?.value
+                ?.get("speaker")
+                ?.onOtherSource == true
+        }
+    }
+
+    private fun speakerCommands(fake: FakeMusicAssistantApi) =
+        runBlocking {
+            withContext(dispatcher) {
+                fake.commands.filter { it.startsWith("player_queues/pause") || it.startsWith("players/cmd/") }
+            }
+        }
+
+    @Test
+    fun handingBackFromASpeakerOnItsTvInputTakesTheQueueWithoutTouchingTheSpeakers() {
+        val (casting, fake) =
+            castFixture(
+                MaPlayer("speaker", groupMembers = listOf("speaker", "member")),
+                MaPlayer("member", syncedTo = "speaker"),
+            )
+        castThenSwitchToTv(casting, fake)
+
+        casting.selectPlaybackTarget(PlaybackTarget.Phone)
+        await { casting.target.value == PlaybackTarget.Phone && handle.isPlaying }
+        assertEquals("s2", handle.currentItem?.id)
+        assertEquals(emptyList<String>(), messages.toList())
+        assertEquals(emptyList<String>(), speakerCommands(fake))
+        assertEquals(
+            listOf("speaker", "member"),
+            casting.castSession
+                ?.playerSnapshot
+                ?.value
+                ?.get("speaker")
+                ?.groupMembers,
+        )
+    }
+
+    @Test
+    fun stoppingCastingFromASpeakerOnItsTvInputLeavesTheSpeakerAloneAndTakesItsQueuePaused() {
+        val (casting, fake) = castFixture()
+        castThenSwitchToTv(casting, fake)
+
+        casting.stopCasting()
+        await { casting.target.value == PlaybackTarget.Phone && handle.currentItem?.id == "s2" }
+        assertFalse(handle.playWhenReady)
+        assertEquals(emptyList<String>(), messages.toList())
+        assertEquals(emptyList<String>(), speakerCommands(fake))
+        runBlocking { assertNull(prefs.musicAssistantSpeaker().first()) }
     }
 
     @Test

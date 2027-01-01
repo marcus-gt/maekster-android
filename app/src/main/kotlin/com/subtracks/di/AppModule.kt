@@ -74,6 +74,7 @@ import com.subtracks.data.source.StarType
 import com.subtracks.data.sync.AutoSync
 import com.subtracks.data.sync.SyncManager
 import com.subtracks.data.sync.SyncNotifier
+import com.subtracks.data.sync.castPlayRecorder
 import com.subtracks.data.wrapped.DeviceWrappedHistory
 import com.subtracks.data.wrapped.ListenBrainzHistoryStore
 import com.subtracks.data.wrapped.WrappedHistory
@@ -209,7 +210,7 @@ fun appModule(
             preferences = get(),
             networkMode = networkMode(context.applicationContext),
             hasSource = { get<SourceRepository>().activeSourceIdOnce() != null },
-            requestSync = { get<SyncManager>().requestSync(silent = true) },
+            requestSync = { get<SyncManager>().requestAutoSync() },
             scope = get(),
         )
     }
@@ -723,7 +724,7 @@ fun appModule(
                     get<SourceRepository>().coverArtForSource(sourceId, coverArt)
                 },
             access = get(),
-            savePlay = { event -> history.insert(event.copy(genre = history.firstGenre(event.sourceId, event.songId))) },
+            savePlay = castPlayRecorder(history, get<SyncManager>()),
         )
     }
     viewModel { MusicAssistantSettingsViewModel(get()) }
