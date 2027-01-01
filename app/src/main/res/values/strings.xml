@@ -67,6 +67,10 @@
     <string name="auto_current_artist">Current artist</string>
     <!-- Android Auto Library: one part of a letter with too many albums or artists for one list, e.g. "S (2 of 3)". -->
     <string name="auto_letter_part">%1$s (%2$d of %3$d)</string>
+    <!-- Android Auto: short messages the car shows when a tap can't start playback. -->
+    <string name="auto_item_unavailable">This is no longer in your library.</string>
+    <string name="auto_play_failed">Could not start playback. Try again.</string>
+    <string name="auto_casting">maekster is playing on a speaker. Switch to this phone in maekster first.</string>
     <string name="navigation_tabs_home">Home</string>
     <string name="navigation_tabs_library">Library</string>
     <string name="navigation_tabs_settings">Settings</string>

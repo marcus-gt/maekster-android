@@ -44,6 +44,7 @@ import com.subtracks.data.repo.LibraryRepository
 import com.subtracks.data.repo.SourceRepository
 import com.subtracks.data.source.StarType
 import com.subtracks.log.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -95,14 +96,18 @@ class PlaybackService : MediaLibraryService() {
                 controller: MediaSession.ControllerInfo,
             ): MediaSession.ConnectionResult {
                 val base = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
-                return MediaSession.ConnectionResult
-                    .AcceptedResultBuilder(session, controller)
-                    .setAvailableSessionCommands(
-                        base.availableSessionCommands
-                            .buildUpon()
-                            .add(STAR_COMMAND)
-                            .build(),
-                    ).build()
+                val result =
+                    MediaSession.ConnectionResult
+                        .AcceptedResultBuilder(session, controller)
+                        .setAvailableSessionCommands(
+                            base.availableSessionCommands
+                                .buildUpon()
+                                .add(STAR_COMMAND)
+                                .add(MIX_COMMAND)
+                                .build(),
+                        )
+                if (isCar(session, controller)) result.setMediaButtonPreferences(buttons(car = true))
+                return result.build()
             }
 
             override fun onCustomCommand(
@@ -111,10 +116,27 @@ class PlaybackService : MediaLibraryService() {
                 customCommand: SessionCommand,
                 args: Bundle,
             ): ListenableFuture<SessionResult> {
-                if (customCommand.customAction != STAR_COMMAND.customAction) {
-                    return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+                when (customCommand.customAction) {
+                    STAR_COMMAND.customAction -> {
+                        toggleStar()
+                    }
+
+                    MIX_COMMAND.customAction -> {
+                        scope.launch {
+                            try {
+                                router.mixFromPlaying()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                session.sendError(controller, driverError(this@PlaybackService, error))
+                            }
+                        }
+                    }
+
+                    else -> {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+                    }
                 }
-                toggleStar()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
         }
@@ -349,12 +371,12 @@ class PlaybackService : MediaLibraryService() {
         currentSongId = null
         starSourceId = castSourceId
         starred = false
-        session?.setMediaButtonPreferences(emptyList())
+        publishButtons()
         val library = library ?: return
         if (songId == null) return
         if (castSourceId == null) {
             currentSongId = songId
-            session?.setMediaButtonPreferences(listOf(starButton(false)))
+            publishButtons()
         }
         starJob =
             scope.launch {
@@ -362,12 +384,33 @@ class PlaybackService : MediaLibraryService() {
                 library.song(sourceId, songId).collect { song ->
                     currentSongId = songId.takeIf { castSourceId == null || song != null }
                     starred = song?.starred != null
-                    session?.setMediaButtonPreferences(
-                        if (currentSongId == null) emptyList() else listOf(starButton(starred)),
-                    )
+                    publishButtons()
                 }
             }
     }
+
+    /**
+     * The heart while a library song plays. A car also gets Instant Mix (AA-05); the phone's notification and lock
+     * screen keep the heart alone.
+     */
+    private fun publishButtons() {
+        val session = session ?: return
+        session.setMediaButtonPreferences(buttons(car = false))
+        session.connectedControllers
+            .filter { isCar(session, it) }
+            .forEach { session.setMediaButtonPreferences(it, buttons(car = true)) }
+    }
+
+    private fun buttons(car: Boolean): List<CommandButton> {
+        if (currentSongId == null) return emptyList()
+        val heart = starButton(starred)
+        return if (car) listOf(heart, instantMixButton(getString(R.string.instant_mix_title))) else listOf(heart)
+    }
+
+    private fun isCar(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+    ): Boolean = session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)
 
     private fun toggleStar() {
         val songId = currentSongId ?: return
@@ -439,6 +482,17 @@ class PlaybackService : MediaLibraryService() {
 
 // The command keeps its old name so controllers that already know it keep working.
 internal val STAR_COMMAND = SessionCommand("com.subtracks.STAR", Bundle.EMPTY)
+
+/** Android Auto's Now Playing button for an Instant Mix of the playing song (AA-05). */
+internal val MIX_COMMAND = SessionCommand("maekster.INSTANT_MIX", Bundle.EMPTY)
+
+@OptIn(UnstableApi::class)
+internal fun instantMixButton(displayName: String): CommandButton =
+    CommandButton
+        .Builder(CommandButton.ICON_RADIO)
+        .setSessionCommand(MIX_COMMAND)
+        .setDisplayName(displayName)
+        .build()
 
 /** The notification's favorite button: a filled heart once the track is a favorite, an outline before. */
 internal fun favoriteButton(

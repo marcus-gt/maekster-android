@@ -17,9 +17,28 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.google.common.util.concurrent.SettableFuture
 import com.subtracks.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+
+/**
+ * What the driver sees when a car tap or button can't start: the reason an [AutoPlayException] carries, "no longer in
+ * your library" for a stale or unknown item, else a generic try again. Android Auto shows it as a short message.
+ */
+@OptIn(UnstableApi::class)
+internal fun driverError(
+    context: Context,
+    error: Throwable,
+): SessionError {
+    val (code, message) =
+        when (error) {
+            is AutoPlayException -> SessionError.ERROR_UNKNOWN to error.messageRes
+            is IllegalArgumentException, is NoSuchElementException -> SessionError.ERROR_BAD_VALUE to R.string.auto_item_unavailable
+            else -> SessionError.ERROR_UNKNOWN to R.string.auto_play_failed
+        }
+    return SessionError(code, context.getString(message))
+}
 
 @OptIn(UnstableApi::class)
 internal open class AutoLibraryCallback(
@@ -77,7 +96,17 @@ internal open class AutoLibraryCallback(
         ) {
             return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
         }
-        return request { publish -> router.play(item.mediaId, publish) }
+        return request { publish ->
+            try {
+                router.play(item.mediaId, publish)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // The failed future alone shows the car nothing useful; the session error carries the reason.
+                mediaSession.sendError(controller, driverError(context, error))
+                throw error
+            }
+        }
     }
 
     override fun onPlaybackResumption(

@@ -52,6 +52,15 @@ through its own scrobbling configuration. maekster saves observed cast plays in 
 no scrobbles or now-playing submissions for speaker playback. Turning casting off or enabling offline mode
 closes the casting connection.
 
+## Android Auto
+
+When a car (or Android Auto's desktop head unit) connects, maekster shows your library from the on-device mirror;
+browsing makes no network request. Only starting a mix or mood radio may call your music server or AudioMuse, as on
+the phone. Artwork for the car comes from a read-only content provider inside the app whose addresses carry only the
+server's number in maekster and the cover or artist ID, never a server address, credential or custom header. It
+serves only the active server's art, loaded the same way as in the app. Android Auto receives the titles, artists and
+artwork of what it shows and plays, and Google's Android Auto app handles them under its own privacy policy.
+
 ## Contact
 
 If you have any questions about this policy, you may contact me at: subtracks(@)functionkey(.)xyz

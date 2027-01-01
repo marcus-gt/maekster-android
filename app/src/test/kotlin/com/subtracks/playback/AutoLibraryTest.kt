@@ -5,6 +5,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaConstants
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.subtracks.R
 import com.subtracks.awaitUntil
 import com.subtracks.cancelAndJoinBlocking
 import com.subtracks.data.audiomuse.MoodRadioResult
@@ -46,7 +47,10 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.util.concurrent.Executors
 
-/** AA-04: the car's Library tab reads the phone's lists, in bounded windows, and never shows a list over 100 rows. */
+/**
+ * AA-04: the car's Library tab reads the phone's lists, in bounded windows, and never shows a list over 100 rows.
+ * AA-05: Now Playing's Instant Mix and the messages a driver gets when a tap can't start.
+ */
 @RunWith(AndroidJUnit4::class)
 class AutoLibraryTest {
     private val dispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
@@ -59,6 +63,8 @@ class AutoLibraryTest {
     private lateinit var sources: SourceRepository
     private lateinit var controller: PlaybackController
     private lateinit var router: AutoPlayRouter
+    private lateinit var queues: QueueRepository
+    private val moodsConfigured = MutableStateFlow(false)
 
     @Before
     fun setUp() {
@@ -72,7 +78,7 @@ class AutoLibraryTest {
                 FakeCredentialStore(),
                 scope = repoScope,
             )
-        val queues = QueueRepository(db)
+        queues = QueueRepository(db)
         val downloads =
             DownloadRepository(
                 db,
@@ -105,7 +111,7 @@ class AutoLibraryTest {
                     controller,
                 ),
                 MoodRadioPlayer({ _, _ -> MoodRadioResult.Unavailable }, active) { _, _, _ -> },
-                moodsConfigured = { MutableStateFlow(false) },
+                moodsConfigured = { moodsConfigured },
             )
         router = AutoPlayRouter(db, sources, controller, downloads, queues, mixes, sortNameMode)
         seedSource()
@@ -217,6 +223,54 @@ class AutoLibraryTest {
         assertEquals(listOf("playlist/1/old"), children(AutoPlayRouter.LIB_PLAYLISTS).map { it.mediaId })
         // Offline, Albums lists the downloaded album only; nothing else is downloaded.
         assertEquals(listOf("album/1/al1"), children(AutoPlayRouter.LIB_ALBUMS).map { it.mediaId })
+    }
+
+    @Test
+    fun instantMixStartsFromThePlayingSongAsTheSongMenuDoes() {
+        albums(*(1..12).map { "Record $it" }.toTypedArray())
+        assertEquals(R.string.mix_empty, failure { router.mixFromPlaying() })
+
+        controller.playAlbum(1, "al3", 0)
+        awaitUntil("the album plays") {
+            controller.state.value.item
+                ?.id == "s3"
+        }
+        runBlocking(dispatcher) { router.mixFromPlaying() }
+        awaitUntil("the mix plays") { runBlocking { queues.sourceLabel() } == QueueCollection.InstantMix.storedLabel }
+        val queued = runBlocking { queues.snapshot().entries.map { it.entry.refId } }
+        // The local Instant Mix of a song keeps the seed song in the mix.
+        assertTrue(queued.toString(), "s3" in queued)
+    }
+
+    @Test
+    fun aTapThatCannotStartTellsTheDriverWhy() {
+        // No songs at all: Smart shuffle has nothing to mix, as the phone's message says.
+        assertEquals(R.string.mix_empty, failure { router.play("act/smartshuffle/1") {} })
+        // AudioMuse is set up but unreachable: the mood radio's own reason.
+        moodsConfigured.value = true
+        assertEquals(R.string.mood_radio_unavailable, failure { router.play("act/moodradio/1/focus") {} })
+        // A stale or unknown tile.
+        assertEquals(R.string.auto_item_unavailable, failure { router.play("act/play/album/1/gone") {} })
+        assertEquals(R.string.auto_item_unavailable, failure { router.play("act/moodradio/1/nomood") {} })
+        // Anything else gets a generic try again.
+        assertEquals(context.getString(R.string.auto_play_failed), driverError(context, IllegalStateException("boom")).message)
+    }
+
+    /** Runs [block] on the controller's thread and returns the message id the driver would see. */
+    private fun failure(block: suspend () -> Unit): Int {
+        val error = runCatching { runBlocking(dispatcher) { block() } }.exceptionOrNull()
+        requireNotNull(error) { "expected a failure" }
+        val shown = driverError(context, error).message
+        return listOf(
+            R.string.mix_empty,
+            R.string.mix_failed,
+            R.string.mood_radio_unavailable,
+            R.string.mood_radio_empty,
+            R.string.mood_radio_failed,
+            R.string.auto_item_unavailable,
+            R.string.auto_play_failed,
+            R.string.auto_casting,
+        ).first { context.getString(it) == shown }
     }
 
     private fun children(parent: String): List<MediaItem> = runBlocking { router.children(context, parent) }

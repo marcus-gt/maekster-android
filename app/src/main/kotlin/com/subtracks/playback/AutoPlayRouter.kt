@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
+import androidx.annotation.StringRes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
@@ -34,7 +35,9 @@ import com.subtracks.data.prefs.SortNameMode
 import com.subtracks.data.repo.DownloadRepository
 import com.subtracks.data.repo.QueueRepository
 import com.subtracks.data.repo.SourceRepository
+import com.subtracks.ui.discover.moodRadioMessage
 import com.subtracks.ui.discover.title
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -44,6 +47,12 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeout
+
+/** A car play or mix that could not start, with the message the driver sees (the phone's own where one exists). */
+internal class AutoPlayException(
+    @param:StringRes val messageRes: Int,
+    cause: Throwable? = null,
+) : Exception(null, cause)
 
 /**
  * The mixes the car's Home offers. Players start through the session (see [PlaybackController.sessionMix]); everything
@@ -670,7 +679,7 @@ internal class AutoPlayRouter(
                 }
 
                 verb == "radio" && p[2] == "artist" -> {
-                    check(mixes.instantMix.play(MixSeed.Artist(id), src, sessionMix)) { EMPTY }
+                    mix(R.string.mix_failed) { mixes.instantMix.play(MixSeed.Artist(id), src, sessionMix) }
                 }
 
                 else -> {
@@ -682,32 +691,62 @@ internal class AutoPlayRouter(
         when (verb) {
             "smartshuffle" -> {
                 require(p.size == 3 && p[2] == src.toString()) { UNKNOWN }
-                check(
-                    mixes.smartShuffle.play {
-                        sourceId,
-                        songIds,
-                        ->
+                mix(R.string.mix_failed) {
+                    mixes.smartShuffle.play { sourceId, songIds ->
                         sessionMix(sourceId, songIds, QueueCollection.SmartShuffle.storedLabel)
-                    },
-                ) {
-                    EMPTY
+                    }
                 }
             }
 
             "moodradio" -> {
                 require(p.size == 4 && p[2] == src.toString() && moodsAvailable(src)) { UNKNOWN }
-                val mood = RadioMood.entries.first { it.key == p[3] }
-                val result =
-                    mixes.moodRadio.play(mood) { sourceId, songIds, picked ->
-                        sessionMix(sourceId, songIds, QueueCollection.forMood(picked).storedLabel)
-                    }
-                check(result is MoodRadioResult.Ready) { EMPTY }
+                val mood = requireNotNull(RadioMood.entries.firstOrNull { it.key == p[3] }) { UNKNOWN }
+                var result: MoodRadioResult? = null
+                // A mood radio that finds nothing says why, as on the phone (no matches, not in the library, no AudioMuse).
+                mix(R.string.mood_radio_failed, moodMessage = { result?.let(::moodRadioMessage) }) {
+                    result =
+                        mixes.moodRadio.play(mood) { sourceId, songIds, picked ->
+                            sessionMix(sourceId, songIds, QueueCollection.forMood(picked).storedLabel)
+                        }
+                    result is MoodRadioResult.Ready
+                }
             }
 
             else -> {
                 throw IllegalArgumentException(UNKNOWN)
             }
         }
+    }
+
+    /**
+     * Runs a mix start. Nothing to mix becomes [R.string.mix_empty] (or the mood radio's own reason, via [moodMessage]),
+     * any other failure [failed], so the driver gets the phone's message.
+     */
+    private suspend fun mix(
+        @StringRes failed: Int,
+        moodMessage: () -> Int? = { null },
+        start: suspend () -> Boolean,
+    ) {
+        val started =
+            try {
+                start()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: AutoPlayException) {
+                throw error
+            } catch (error: Exception) {
+                throw AutoPlayException(failed, error)
+            }
+        if (!started) throw AutoPlayException(moodMessage() ?: R.string.mix_empty)
+    }
+
+    /**
+     * Now Playing's Instant Mix button: a mix seeded on the playing song, as the song menu's Instant Mix on the phone.
+     * Online it may ask the server; offline it uses the cached or local mix of downloaded songs.
+     */
+    suspend fun mixFromPlaying() {
+        val item = playback.state.value.item ?: throw AutoPlayException(R.string.mix_empty)
+        mix(R.string.mix_failed) { mixes.instantMix.play(MixSeed.Song(item.id), item.sourceId) }
     }
 
     /**
@@ -781,7 +820,7 @@ internal class AutoPlayRouter(
             }.distinctUntilChanged()
 
     private suspend fun playableSource(): Long {
-        check(playback.target.value == PlaybackTarget.Phone)
+        if (playback.target.value != PlaybackTarget.Phone) throw AutoPlayException(R.string.auto_casting)
         val source = requireNotNull(sources.activeConfig().first()?.takeUnless { it.needsSignIn })
         withTimeout(10_000) { sources.activeSource.first { it == source.id } }
         return source.id
@@ -818,7 +857,6 @@ internal class AutoPlayRouter(
         private const val TRACK_LIMIT = 99
         private val NODE_KINDS = setOf("album", "playlist", "artist")
         private const val UNKNOWN = "Unknown or stale library item"
-        private const val EMPTY = "Nothing to play"
 
         private fun nodeId(
             kind: String,
