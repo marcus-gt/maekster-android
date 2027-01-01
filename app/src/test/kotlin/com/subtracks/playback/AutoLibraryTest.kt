@@ -256,6 +256,65 @@ class AutoLibraryTest {
         assertEquals(context.getString(R.string.auto_play_failed), driverError(context, IllegalStateException("boom")).message)
     }
 
+    @Test
+    fun searchFindsLocalMatchesAndASongPlaysItsAlbumFromThere() {
+        albums("Blue Train", "Kind of Blue", "Giant Steps")
+        val results = runBlocking { router.search(context, "blue") }
+        val albums = results.filter { it.mediaId.startsWith("album/") }
+        assertEquals(listOf("album/1/al1", "album/1/al2"), albums.map { it.mediaId }.sorted())
+        assertTrue(albums.all { it.group() == "Albums" })
+
+        val song = runBlocking { router.search(context, "Song 2") }.first { it.mediaId.startsWith("song/") }
+        assertEquals("song/1/s2/album/al2/0", song.mediaId)
+        var published = 0
+        runBlocking(dispatcher) { router.play(song.mediaId) { published++ } }
+        assertEquals(1, published)
+        assertEquals(listOf("Album" to "al2"), queued())
+        assertEquals(emptyList<MediaItem>(), runBlocking { router.search(context, "  ") })
+    }
+
+    @Test
+    fun playFromSearchStartsTheBestMatchAsItsTileWould() {
+        albums("Blue Train", "Kind of Blue", "Giant Steps")
+        // An exact album name plays that album in order, though another album also matches.
+        playFromSearch("kind of blue")
+        assertEquals(listOf("Album" to "al2"), queued())
+        assertEquals(false, runBlocking { queues.snapshot().shuffled })
+        // The assistant said it is an artist: the artist shuffles.
+        playFromSearch(
+            "artist",
+            android.os.Bundle().apply {
+                putString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, android.provider.MediaStore.Audio.Artists.ENTRY_CONTENT_TYPE)
+            },
+        )
+        assertEquals(listOf("Artist" to "ar1"), queued())
+        assertEquals(true, runBlocking { queues.snapshot().shuffled })
+        // Nothing matches: the driver hears why, and the queue stays.
+        assertEquals(R.string.auto_search_nothing, failure { router.playFromSearch("zzzz", null) {} })
+        assertEquals(listOf("Artist" to "ar1"), queued())
+    }
+
+    @Test
+    fun anEmptySearchWithNothingSavedStartsSmartShuffle() {
+        albums(*(1..12).map { "Record $it" }.toTypedArray())
+        playFromSearch("")
+        assertEquals(QueueCollection.SmartShuffle.storedLabel, runBlocking { queues.sourceLabel() })
+    }
+
+    private fun playFromSearch(
+        query: String,
+        extras: android.os.Bundle? = null,
+    ) {
+        var published = 0
+        runBlocking(dispatcher) { router.playFromSearch(query, extras) { published++ } }
+        assertEquals(query, 1, published)
+    }
+
+    private fun queued(): List<Pair<String, String>> =
+        runBlocking { queues.snapshot().entries.map { it.entry.kind.name to it.entry.refId } }
+
+    private fun MediaItem.group(): String? = mediaMetadata.extras?.getString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE)
+
     /** Runs [block] on the controller's thread and returns the message id the driver would see. */
     private fun failure(block: suspend () -> Unit): Int {
         val error = runCatching { runBlocking(dispatcher) { block() } }.exceptionOrNull()
@@ -270,6 +329,7 @@ class AutoLibraryTest {
             R.string.auto_item_unavailable,
             R.string.auto_play_failed,
             R.string.auto_casting,
+            R.string.auto_search_nothing,
         ).first { context.getString(it) == shown }
     }
 

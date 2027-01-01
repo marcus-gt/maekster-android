@@ -169,6 +169,10 @@ the change.
 | AA-03c | Remove the Queue builder from the car: too many screens per pick to be safe while driving (owner decision 31 Dec) | Root has Home and Library only; old Queue builder ids return nothing and start nothing |
 | AA-04 | Library: playlists, albums and artists with A-Z buckets, current album and artist rows | No node over 100 items, no full-table load (check with `queryTiming` on a large mirror) |
 | AA-05 | Now Playing Instant Mix button, error states, README (unknown sources), `PRIVACY.md`, release-readiness notes. Voice search (`onGetSearchResult` / `playFromSearch` through the local FTS5 search) if time allows | Mix starts from the playing song, online and offline; messages localized; docs updated |
+| AA-05b | Search results and "play … on maekster" through the local FTS5 search (split from AA-05) | A search result or voice request leaves the queue as the matching tile would |
+
+Status, 1 Jan 2027: AA-01 to AA-05b are in code with unit tests (handoffs `AA-04-library.md`, `AA-05-mix-errors-docs.md`,
+`AA-05b-search.md`). AA-04 and later are not yet checked on the DHU or in a car. Checklist: `docs/RELEASE_READINESS.md` (M4.5).
 
 ## 10. Verification
 

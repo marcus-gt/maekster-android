@@ -70,6 +70,7 @@
     <!-- Android Auto: short messages the car shows when a tap can't start playback. -->
     <string name="auto_item_unavailable">This is no longer in your library.</string>
     <string name="auto_play_failed">Could not start playback. Try again.</string>
+    <string name="auto_search_nothing">Nothing in your library matches that.</string>
     <string name="auto_casting">maekster is playing on a speaker. Switch to this phone in maekster first.</string>
     <string name="navigation_tabs_home">Home</string>
     <string name="navigation_tabs_library">Library</string>

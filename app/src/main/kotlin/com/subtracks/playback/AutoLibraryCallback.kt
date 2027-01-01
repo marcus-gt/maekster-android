@@ -91,14 +91,20 @@ internal open class AutoLibraryCallback(
         startPositionMs: Long,
     ): ListenableFuture<MediaItemsWithStartPosition> {
         val item = mediaItems.singleOrNull()
-        if (item == null || item.localConfiguration != null || item.requestMetadata.searchQuery != null ||
+        val search = item?.requestMetadata?.searchQuery
+        if (item == null || item.localConfiguration != null || (search == null && item.mediaId.isEmpty()) ||
             item.requestMetadata.mediaUri != null
         ) {
             return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
         }
         return request { publish ->
             try {
-                router.play(item.mediaId, publish)
+                // "Play <something> on maekster" arrives as a search query (AA-05b); a tap as a browse id.
+                if (search != null) {
+                    router.playFromSearch(search, item.requestMetadata.extras, publish)
+                } else {
+                    router.play(item.mediaId, publish)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -108,6 +114,32 @@ internal open class AutoLibraryCallback(
             }
         }
     }
+
+    override fun onSearch(
+        session: MediaLibrarySession,
+        browser: ControllerInfo,
+        query: String,
+        params: LibraryParams?,
+    ): ListenableFuture<LibraryResult<Void>> =
+        request { publish ->
+            val count = router.search(context, query).size
+            publish(LibraryResult.ofVoid())
+            session.notifySearchResultChanged(browser, query, count, params)
+        }
+
+    override fun onGetSearchResult(
+        session: MediaLibrarySession,
+        browser: ControllerInfo,
+        query: String,
+        page: Int,
+        pageSize: Int,
+        params: LibraryParams?,
+    ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> =
+        request { publish ->
+            val results = router.search(context, query)
+            val offset = (page.toLong() * pageSize).coerceAtMost(results.size.toLong()).toInt()
+            publish(LibraryResult.ofItemList(results.drop(offset).take(pageSize), params))
+        }
 
     override fun onPlaybackResumption(
         mediaSession: MediaSession,

@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <lint>
-    <!-- AA-05: remove when voice search is implemented. AA-01 must not advertise an unsupported intent. -->
+    <!-- Revisited in AA-05b: Android Auto's voice search reaches the media session (onSetMediaItems with a search
+         query), which needs no intent filter. The MEDIA_PLAY_FROM_SEARCH activity filter is for the phone's Assistant
+         outside the car, which maekster does not handle; advertising it would promise an unsupported intent. -->
     <issue id="MissingIntentFilterForMediaSearch" severity="ignore" />
 </lint>

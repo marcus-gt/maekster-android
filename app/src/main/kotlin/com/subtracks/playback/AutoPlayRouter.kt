@@ -3,6 +3,7 @@ package com.subtracks.playback
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.annotation.StringRes
 import androidx.media3.common.MediaItem
@@ -395,6 +396,146 @@ internal class AutoPlayRouter(
                 .map { albumTile(context, src, it) }
         }
     }
+
+    // ---- Search ----
+
+    /**
+     * The car's search (AA-05b): the phone's local FTS5 search, offline the downloaded matches only, grouped as
+     * Artists, Albums, Songs and Playlists. A song plays its album from that song, as a track tap does. No server call.
+     */
+    suspend fun search(
+        context: Context,
+        query: String,
+    ): List<MediaItem> {
+        val q = query.trim()
+        val src =
+            sources
+                .activeConfig()
+                .first()
+                ?.takeUnless { it.needsSignIn }
+                ?.id
+        if (q.isEmpty() || src == null) return emptyList()
+        val found = matches(src, q)
+        val artists = context.getString(R.string.resources_artist_name)
+        val albums = context.getString(R.string.resources_album_name)
+        val songs = context.getString(R.string.resources_song_name)
+        val playlists = context.getString(R.string.resources_playlist_name)
+        return found.artists.map { artistTile(context, src, it.id, it.name, artists) } +
+            found.albums.map { albumTile(context, src, it, albums) } +
+            found.songs.mapNotNull { row ->
+                val song = row.song
+                val albumId = song.albumId ?: return@mapNotNull null
+                browseItem(
+                    songId(src, song.id, albumId, albumOrdinal(src, albumId, song.id)),
+                    song.title,
+                    playable = true,
+                    artwork = row.coverArt?.let { AutoArtUris.cover(context, src, it) },
+                    extras = groupExtras(songs),
+                    subtitle = song.artist,
+                )
+            } +
+            found.playlists.map { playlistTile(context, src, it.id, it.name, it.coverArt, playlists) }
+    }
+
+    private data class Matches(
+        val artists: List<com.subtracks.data.model.Artist>,
+        val albums: List<Album>,
+        val songs: List<com.subtracks.data.model.AlbumSongItem>,
+        val playlists: List<Playlist>,
+    )
+
+    private suspend fun matches(
+        src: Long,
+        q: String,
+    ): Matches {
+        val library = db.libraryDao()
+        val offline = playback.offline
+        val mode = sortNameMode.first().name
+        return Matches(
+            library.searchArtists(src, q, SEARCH_LIMIT, mode, offline).first(),
+            library.searchAlbums(src, q, SEARCH_LIMIT, mode, offline).first(),
+            library.searchSongs(src, q, SEARCH_LIMIT, mode, offline).first(),
+            library.searchPlaylists(src, q, SEARCH_LIMIT, offline).first(),
+        )
+    }
+
+    /**
+     * "Play <something> on maekster": the best local match, started exactly as the matching car tile would start it.
+     * The assistant's focus (artist, album, song, playlist) picks the kind; otherwise an exact artist, album or
+     * playlist name wins, then the first song, album, artist or playlist. An artist shuffles, as its Shuffle row; an
+     * album or playlist plays in order; a song plays its album from that song. An empty query resumes the saved queue,
+     * or starts Smart shuffle when there is none.
+     */
+    suspend fun playFromSearch(
+        query: String,
+        extras: Bundle?,
+        publish: (MediaItemsWithStartPosition) -> Unit,
+    ) {
+        val src = playableSource()
+        val q = query.trim()
+        if (q.isEmpty()) {
+            // Never replace a saved queue: if it can't resume, the driver gets the generic try again.
+            if (queues.snapshot().size > 0) resume(forPlayback = true, publish) else play("act/smartshuffle/$src", publish)
+            return
+        }
+        val focus = extras?.getString(MediaStore.EXTRA_MEDIA_FOCUS)
+
+        fun term(key: String) = extras?.getString(key)?.trim()?.takeIf { it.isNotEmpty() } ?: q
+        val artistId: (com.subtracks.data.model.Artist) -> String = { nodeId("artist", src.toString(), it.id) }
+        val id =
+            when (focus) {
+                MediaStore.Audio.Artists.ENTRY_CONTENT_TYPE -> {
+                    matches(src, term(MediaStore.EXTRA_MEDIA_ARTIST)).artists.firstOrNull()?.let { "act/shuffle/${artistId(it)}" }
+                }
+
+                MediaStore.Audio.Albums.ENTRY_CONTENT_TYPE -> {
+                    matches(src, term(MediaStore.EXTRA_MEDIA_ALBUM)).albums.firstOrNull()?.let {
+                        "act/play/${nodeId("album", src.toString(), it.id)}"
+                    }
+                }
+
+                PLAYLIST_FOCUS -> {
+                    matches(src, term(PLAYLIST_EXTRA)).playlists.firstOrNull()?.let {
+                        "act/play/${nodeId("playlist", src.toString(), it.id)}"
+                    }
+                }
+
+                MediaStore.Audio.Media.ENTRY_CONTENT_TYPE -> {
+                    matches(src, term(MediaStore.EXTRA_MEDIA_TITLE)).songs.firstNotNullOfOrNull { songPlayId(src, it) }
+                }
+
+                else -> {
+                    val found = matches(src, q)
+                    found.artists.firstOrNull { it.name.equals(q, ignoreCase = true) }?.let { "act/shuffle/${artistId(it)}" }
+                        ?: found.albums.firstOrNull { it.name.equals(q, ignoreCase = true) }?.let {
+                            "act/play/${nodeId("album", src.toString(), it.id)}"
+                        }
+                        ?: found.playlists.firstOrNull { it.name.equals(q, ignoreCase = true) }?.let {
+                            "act/play/${nodeId("playlist", src.toString(), it.id)}"
+                        }
+                        ?: found.songs.firstNotNullOfOrNull { songPlayId(src, it) }
+                        ?: found.albums.firstOrNull()?.let { "act/play/${nodeId("album", src.toString(), it.id)}" }
+                        ?: found.artists.firstOrNull()?.let { "act/shuffle/${artistId(it)}" }
+                        ?: found.playlists.firstOrNull()?.let { "act/play/${nodeId("playlist", src.toString(), it.id)}" }
+                }
+            } ?: throw AutoPlayException(R.string.auto_search_nothing)
+        play(id, publish)
+    }
+
+    private suspend fun songPlayId(
+        src: Long,
+        row: com.subtracks.data.model.AlbumSongItem,
+    ): String? {
+        val albumId = row.song.albumId ?: return null
+        return songId(src, row.song.id, albumId, albumOrdinal(src, albumId, row.song.id))
+    }
+
+    /** The song's place in its album, as the phone's album page numbers it (the track ids of [album] use it). */
+    private suspend fun albumOrdinal(
+        src: Long,
+        albumId: String,
+        songId: String,
+    ): Long = db.queueDao().albumRank(src, albumId, songId) ?: 0L
 
     // ---- Radio ----
 
@@ -863,6 +1004,23 @@ internal class AutoPlayRouter(
             src: String,
             id: String,
         ) = "$kind/$src/${Uri.encode(id)}"
+
+        /** A song of an album, at its album ordinal: plays the album from that song. */
+        private fun songId(
+            src: Long,
+            songId: String,
+            albumId: String,
+            ordinal: Long,
+        ) = "song/$src/${Uri.encode(songId)}/album/${Uri.encode(albumId)}/$ordinal"
+
+        /** Results per kind in the car's search. */
+        private const val SEARCH_LIMIT = 10
+
+        /** The assistant's playlist focus (`MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE`). */
+        private const val PLAYLIST_FOCUS = "vnd.android.cursor.item/playlist"
+
+        /** The assistant's playlist name (`MediaStore.EXTRA_MEDIA_PLAYLIST`, deprecated but still sent). */
+        private const val PLAYLIST_EXTRA = "android.intent.extra.playlist"
 
         private fun groupExtras(group: String) = Bundle().apply { putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, group) }
 
