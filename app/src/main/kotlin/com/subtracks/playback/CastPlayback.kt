@@ -24,6 +24,19 @@ internal fun Map<String, MaPlayer>.castingQueue(
     return queue?.takeIf { it.queueId == leader.playerId }
 }
 
+/**
+ * The speaker whose own input (TV, turntable) [playerId] is playing instead of MA's queue: the speaker itself, or the
+ * leader it follows. Null when it plays MA's queue, including a follower whose input is its leader.
+ */
+internal fun Map<String, MaPlayer>.speakerOnInput(playerId: String?): MaPlayer? {
+    val speaker = get(playerId)?.takeIf { it.available } ?: return null
+    if (speaker.onOtherSource && speaker.activeSource != speaker.queueId) return speaker
+    return get(speaker.queueId)?.takeIf { it.available && it.onOtherSource }
+}
+
+/** What a speaker on another input names it: the server's title ("TV"), else the source id. */
+internal val MaPlayer.inputLabel: String get() = currentMedia?.title ?: activeSource.orEmpty()
+
 internal fun castPlaybackState(
     target: PlaybackTarget.Speaker,
     players: Map<String, MaPlayer>,
@@ -31,7 +44,14 @@ internal fun castPlaybackState(
     item: CastQueueItem?,
 ): PlaybackState {
     val name = players[target.playerId]?.displayName ?: target.playerId
-    val queue = players.castingQueue(target.playerId, snapshot) ?: return PlaybackState(speakerName = name)
+    // On an input (TV) MA keeps the queue idle with its items, and play resumes it. Show that track, never as playing,
+    // so Now Playing says what play brings back. castingQueue() stays strict: the media session and the automatic
+    // pauses still treat the speaker as not casting.
+    val onInput = players.speakerOnInput(target.playerId) != null
+    val queue =
+        players.castingQueue(target.playerId, snapshot)
+            ?: snapshot?.takeIf { onInput && it.queueId == players[target.playerId]?.queueId }
+            ?: return PlaybackState(speakerName = name)
     val current = item?.takeIf { it.queueItemId == queue.currentItem?.queueItemId }
     return PlaybackState(
         item =
@@ -48,7 +68,7 @@ internal fun castPlaybackState(
             },
         speakerName = name,
         durationMs = current?.durationMs ?: 0,
-        isPlaying = queue.state == MaPlaybackState.Playing,
+        isPlaying = !onInput && queue.state == MaPlaybackState.Playing,
         position = queue.currentIndex?.toLong(),
         hasNext = queue.currentIndex?.let { it + 1 < queue.items || queue.repeatMode == MaRepeatMode.All } == true,
         hasPrevious = queue.currentIndex != null,

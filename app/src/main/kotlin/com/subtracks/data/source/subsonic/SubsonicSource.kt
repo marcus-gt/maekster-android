@@ -10,6 +10,7 @@ import com.subtracks.data.model.PlaylistSong
 import com.subtracks.data.model.Song
 import com.subtracks.data.source.DEFAULT_FETCH_CONCURRENCY
 import com.subtracks.data.source.MusicSource
+import com.subtracks.data.source.RecentAlbumPlay
 import com.subtracks.data.source.StarType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -182,6 +184,23 @@ class SubsonicSource(
                 }
             }
         }.flowOn(Dispatchers.IO).buffer(1)
+
+    override suspend fun recentlyPlayedAlbums(count: Int): List<RecentAlbumPlay> =
+        entityBatches(
+            method = "getAlbumList2",
+            params = mapOf("type" to "recent", "size" to count.toString(), "offset" to "0"),
+            tag = "album",
+            create = { RecentAlbumPlay(it.attr("id"), it.dateAttr("played")) },
+        ).toList().flatten().filter { it.albumId.isNotEmpty() }
+
+    override suspend fun albumSongs(albumId: String): List<Song> =
+        entityBatches(
+            method = "getAlbum",
+            params = mapOf("id" to albumId),
+            tag = "song",
+            create = { SubsonicXml.songDraft(id, it) },
+            onChild = SubsonicXml::songChild,
+        ).toList().flatten().map { it.toSong() }.filter { it.id.isNotEmpty() }
 
     fun streamUri(songId: String) = streamUri(songId, maxBitrate, streamFormat)
 

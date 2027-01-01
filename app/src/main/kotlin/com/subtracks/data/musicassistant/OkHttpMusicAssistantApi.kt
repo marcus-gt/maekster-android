@@ -150,6 +150,10 @@ class OkHttpMusicAssistantApi(
         args: JSONObject? = null,
     ): JSONArray = command(name, args) as? JSONArray ?: throw MusicAssistantException.Protocol("$name: expected a list")
 
+    override suspend fun ping() {
+        command("info")
+    }
+
     override suspend fun players(): List<MaPlayer> = arrayCommand("players/all").objects().mapNotNull(MaJson::player)
 
     override suspend fun player(playerId: String): MaPlayer =

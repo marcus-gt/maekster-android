@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -32,6 +33,8 @@ import com.subtracks.data.musicassistant.CastConnectionState
 import com.subtracks.data.musicassistant.CastQueueMapper
 import com.subtracks.data.musicassistant.CastSession
 import com.subtracks.data.musicassistant.FakeMusicAssistantApi
+import com.subtracks.data.musicassistant.MaCurrentMedia
+import com.subtracks.data.musicassistant.MaPlaybackState
 import com.subtracks.data.musicassistant.MaPlayer
 import com.subtracks.data.musicassistant.MusicAssistantApi
 import com.subtracks.data.musicassistant.MusicAssistantException
@@ -249,6 +252,111 @@ class NowPlayingRouteTest {
             }
         }
         assertCastError("Casting needs a new token")
+    }
+
+    @Test
+    fun aSpeakerOnItsTvInputSaysTheInputIsInUseInsteadOfPlayingOn() {
+        val fake =
+            FakeMusicAssistantApi(
+                listOf(
+                    MaPlayer(
+                        "desk",
+                        "Desk",
+                        playbackState = MaPlaybackState.Playing,
+                        activeSource = "xdynamic-Source1",
+                        currentMedia = tvMedia,
+                    ),
+                ),
+            )
+        castTo(fake, "desk")
+
+        awaitText("TV in use")
+        assertEquals(0, composeRule.onAllNodesWithText("Playing on Desk").fetchSemanticsNodes().size)
+        val pauses = runBlocking { withContext(dispatcher) { fake.commands.filter { it.startsWith("player_queues/pause") } } }
+        assertEquals(emptyList<String>(), pauses)
+    }
+
+    @Test
+    fun aSpeakerSwitchedToItsTvInputStillShowsThePausedTrackAndPlayResumesIt() {
+        val fake = FakeMusicAssistantApi(listOf(MaPlayer("desk", "Desk")))
+        castTo(fake, "desk")
+        awaitUntil("waiting for the speaker's queue") {
+            controller.castSession
+                ?.queue
+                ?.value
+                ?.queueId == "desk"
+        }
+        controller.playSong(1, "s1")
+        awaitUntil("waiting for the cast track") { controller.state.value.item != null && controller.state.value.isPlaying }
+        val title = checkNotNull(controller.state.value.item).title
+        awaitText("Playing on Desk")
+        awaitText(title)
+
+        runBlocking { withContext(dispatcher) { fake.switchToInput("desk", "xdynamic-Source1", tvMedia) } }
+
+        awaitText("TV in use")
+        // Play replaces Pause in the same (debounced) presentation that drops or keeps the track.
+        composeRule.waitUntil(TEST_TIMEOUT_MS) {
+            composeRule.onAllNodesWithContentDescription("Play").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(title).assertIsDisplayed()
+        assertFalse(controller.state.value.isPlaying)
+        assertEquals(0, composeRule.onAllNodesWithContentDescription("Pause").fetchSemanticsNodes().size)
+        val pauses = runBlocking { withContext(dispatcher) { fake.commands.filter { it.startsWith("player_queues/pause") } } }
+        assertEquals(emptyList<String>(), pauses)
+
+        composeRule.onNodeWithContentDescription("Play").performClick()
+        awaitUntil("waiting for the queue to resume") {
+            runBlocking { withContext(dispatcher) { "player_queues/play_pause desk" in fake.commands } }
+        }
+    }
+
+    @Test
+    fun aFollowerPlayingItsLeadersQueueIsNotOnAnInputUntilTheLeaderIs() {
+        val fake =
+            FakeMusicAssistantApi(
+                listOf(
+                    MaPlayer("desk", "Desk", groupMembers = listOf("desk", "shelf"), activeSource = "desk"),
+                    MaPlayer("shelf", "Shelf", syncedTo = "desk", activeSource = "desk"),
+                ),
+            )
+        castTo(fake, "shelf")
+
+        awaitText("Playing on Shelf")
+        assertEquals(0, composeRule.onAllNodesWithText("in use", substring = true).fetchSemanticsNodes().size)
+
+        runBlocking {
+            withContext(dispatcher) {
+                fake.updatePlayer("desk") {
+                    it.copy(playbackState = MaPlaybackState.Playing, activeSource = "xdynamic-Source1", currentMedia = tvMedia)
+                }
+            }
+        }
+        awaitText("TV in use")
+    }
+
+    private val tvMedia = MaCurrentMedia(null, "TV", null, null, null, null, null)
+
+    private fun castTo(
+        fake: FakeMusicAssistantApi,
+        speakerId: String,
+    ) {
+        setUpState(fake)
+        seedAlbum(1)
+        runBlocking {
+            prefs.setMusicAssistantEnabled(true)
+            prefs.setMusicAssistantAccount("wss://example.test/ws", 1, null, FakeMusicAssistantApi.TOKEN)
+        }
+        val cast = checkNotNull(controller.castSession)
+        awaitUntil("waiting for speakers") { cast.players.value.isNotEmpty() && controller.castEnabled.value }
+        controller.selectPlaybackTarget(PlaybackTarget.Speaker(speakerId))
+        awaitUntil("waiting for the speaker") { controller.target.value == PlaybackTarget.Speaker(speakerId) }
+        render()
+    }
+
+    private fun awaitText(text: String) {
+        composeRule.waitUntil(TEST_TIMEOUT_MS) { composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        composeRule.onNodeWithText(text).assertIsDisplayed()
     }
 
     @Test

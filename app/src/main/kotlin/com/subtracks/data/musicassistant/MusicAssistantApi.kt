@@ -132,6 +132,9 @@ interface MusicAssistantApi {
 
     fun disconnect()
 
+    /** A cheap round trip (`info`) that proves the socket still answers; callers bound it with their own timeout. */
+    suspend fun ping()
+
     // Players
 
     suspend fun players(): List<MaPlayer>

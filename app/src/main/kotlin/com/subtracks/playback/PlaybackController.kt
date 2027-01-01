@@ -336,35 +336,33 @@ class PlaybackController(
         scope.launch { startLock.withLock { leaveSpeaker(resumeOnPhone = false) } }
     }
 
+    /**
+     * Leaves the speaker and takes its queue onto the phone, at the same track and position. [resumeOnPhone] ("This
+     * phone") plays it there and releases the speaker's group; stopping casting leaves it paused and the group as is.
+     * When nothing in the speaker's queue is on the phone, the phone keeps its own queue.
+     */
     private suspend fun leaveSpeaker(resumeOnPhone: Boolean) {
         val speaker = target.value as? PlaybackTarget.Speaker ?: return
         val session = castSession ?: return
         val sourceId = sourceRepository.activeSourceIdOnce() ?: return
-        var resume = false
+        var imported = false
         try {
-            if (resumeOnPhone) {
-                session.handBackQueue(speaker.playerId, sourceId) { imported ->
-                    if (sourceRepository.activeSourceIdOnce() != sourceId) throw MusicAssistantException.Disconnected()
-                    if (imported.songIds.isNotEmpty()) {
-                        queueRepository.replaceWithSpeakerQueue(sourceId, imported.songIds, imported.cursor, imported.positionMs)
-                        resume = true
-                    }
-                    if (imported.skipped > 0) {
-                        showMessage(
-                            UiMessage(
-                                args = listOf(imported.skipped),
-                                pluralsId = R.plurals.cast_missing_on_phone,
-                                quantity = imported.skipped,
-                            ),
-                        )
-                    }
-                    applyTarget(PlaybackTarget.Phone, restorePhone = !resume)
+            session.handBackQueue(speaker.playerId, sourceId, releaseGroup = resumeOnPhone) { queue ->
+                if (sourceRepository.activeSourceIdOnce() != sourceId) throw MusicAssistantException.Disconnected()
+                if (queue.songIds.isNotEmpty()) {
+                    queueRepository.replaceWithSpeakerQueue(sourceId, queue.songIds, queue.cursor, queue.positionMs)
+                    imported = true
                 }
-            } else {
-                session.commandQueue(speaker.playerId) { queueId, _ ->
-                    pause(queueId)
-                    applyTarget(PlaybackTarget.Phone)
+                if (queue.skipped > 0) {
+                    showMessage(
+                        UiMessage(
+                            args = listOf(queue.skipped),
+                            pluralsId = R.plurals.cast_missing_on_phone,
+                            quantity = queue.skipped,
+                        ),
+                    )
                 }
+                applyTarget(PlaybackTarget.Phone, restorePhone = !imported)
             }
         } catch (_: MusicAssistantException) {
             showMessage(UiMessage(R.string.cast_transport_failed))
@@ -372,13 +370,13 @@ class PlaybackController(
         }
         if (casting) return
         castPreferences?.setMusicAssistantSpeaker(null)
-        if (resume) {
+        if (imported) {
             playbackCommandVersion++
             if (player == null) {
-                handBackPlaybackIntent = playbackCommandVersion
+                handBackPlaybackIntent = if (resumeOnPhone) playbackCommandVersion else null
                 connect()
             } else {
-                restoreLocked(autoplay = true)
+                restoreLocked(autoplay = resumeOnPhone)
             }
         }
     }

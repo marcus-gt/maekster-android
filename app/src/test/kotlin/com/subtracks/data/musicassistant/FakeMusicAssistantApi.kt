@@ -1,5 +1,6 @@
 package com.subtracks.data.musicassistant
 
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -70,6 +71,14 @@ class FakeMusicAssistantApi(
         state.value = MaConnectionState.Disconnected()
     }
 
+    /** The socket looks open but nothing comes back, as a half-open TCP connection after a long sleep. */
+    var unresponsive = false
+
+    override suspend fun ping() {
+        command("info")
+        if (unresponsive) awaitCancellation()
+    }
+
     /** The socket drops, as when Tailscale changes networks. */
     fun dropConnection() {
         state.value = MaConnectionState.Disconnected(MusicAssistantException.Disconnected())
@@ -90,6 +99,20 @@ class FakeMusicAssistantApi(
         val updated = change(requirePlayer(playerId))
         players[playerId] = updated
         eventFlow.tryEmit(MaEvent.PlayerUpdated(updated))
+    }
+
+    /**
+     * The speaker switches to its own input (a TV) the way MA reports it: the queue goes idle but keeps its items,
+     * and the player reads "playing" with the input as its source and media.
+     */
+    fun switchToInput(
+        playerId: String,
+        source: String,
+        media: MaCurrentMedia,
+    ) {
+        queueOf(playerId).state = MaPlaybackState.Idle
+        queueChanged(playerId)
+        updatePlayer(playerId) { it.copy(playbackState = MaPlaybackState.Playing, activeSource = source, currentMedia = media) }
     }
 
     fun addPlayer(player: MaPlayer) {
@@ -190,6 +213,10 @@ class FakeMusicAssistantApi(
 
     override suspend fun pause(queueId: String) {
         command("player_queues/pause", queueId)
+        // CAST_API.md: a pause on a speaker that is on an input may answer with an error.
+        if (requirePlayer(queueId).onOtherSource) {
+            throw MusicAssistantException.Command("player_queues/pause", PLAYER_ON_INPUT, "The player is on another source.")
+        }
         val queue = queueOf(queueId)
         if (queue.state == MaPlaybackState.Playing) queue.state = MaPlaybackState.Paused
         queueChanged(queueId)
@@ -633,6 +660,7 @@ class FakeMusicAssistantApi(
         const val AUTH_ERROR_CODE = 20
         const val NOTHING_TO_PLAY = 2
         const val NOT_FOUND = 999
+        const val PLAYER_ON_INPUT = 998
         const val GROUP_VOLUME_STEP = 5
         private const val TRACK_SECONDS = 200.0
 

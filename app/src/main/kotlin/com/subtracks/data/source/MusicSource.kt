@@ -51,7 +51,19 @@ interface MusicSource {
     fun playlists(): Flow<List<Playlist>>
 
     fun playlistSongs(playlistIds: List<String>): Flow<List<PlaylistSong>>
+
+    /** One page of the server's most recently played albums, newest first. Empty where the server has no such list. */
+    suspend fun recentlyPlayedAlbums(count: Int): List<RecentAlbumPlay> = emptyList()
+
+    /** One album's songs with the server's play data. */
+    suspend fun albumSongs(albumId: String): List<Song> = emptyList()
 }
+
+/** When the server last played an album; [played] is null when it doesn't say. */
+data class RecentAlbumPlay(
+    val albumId: String,
+    val played: Long?,
+)
 
 enum class StarType {
     Song,

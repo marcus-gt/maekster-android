@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -22,13 +23,15 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
-import kotlinx.coroutines.flow.withIndex
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class CastConnectionState { Off, Offline, Connecting, Connected, Unreachable, NeedsToken }
 
@@ -55,12 +58,8 @@ class CastSession(
         val ciphertext: String?,
     )
 
-    private data class ConnectionRequest(
-        val configuration: Configuration?,
-        val offline: Boolean,
-        val networkAvailable: Boolean,
-        val networkRevision: Int,
-    )
+    /** Why the connection should look again now rather than wait: the app was opened, or the network re-notified. */
+    private enum class Wake { Network, Foreground }
 
     private data class HistoryOccurrence(
         val item: MaQueueItem,
@@ -83,6 +82,15 @@ class CastSession(
     private val playerUpdates = MutableStateFlow<Map<String, GroupPlayerUpdate>>(emptyMap())
     private var playerUpdateRevision = 0L
     private val foreground = MutableStateFlow(false)
+
+    /** The last network report; null until the first one. */
+    private val network = MutableStateFlow<Boolean?>(null)
+
+    /** Counts reports of no network, so a socket opened while the last report was stale drops only on a new one. */
+    private val networkLosses = MutableStateFlow(0)
+
+    /** A pending [Wake]; one at a time, the app being opened outranking a network re-notification. */
+    private val wake = MutableStateFlow<Wake?>(null)
     private val suspendedUntilForeground = MutableStateFlow(false)
     private val target = MutableStateFlow<String?>(null)
     private val mutableConnection = MutableStateFlow(CastConnectionState.Off)
@@ -200,6 +208,14 @@ class CastSession(
 
     init {
         scope.launch {
+            networkAvailable.collect { available ->
+                network.value = available
+                if (!available) networkLosses.update { it + 1 }
+                // Repeated reports (route changes, Android re-notifying) check the socket instead of dropping it.
+                if (available) wakeConnection(Wake.Network)
+            }
+        }
+        scope.launch {
             val needed =
                 combine(foreground, target, access.testing, suspendedUntilForeground) { visible, speaker, testing, suspended ->
                     !suspended && !testing && (visible || speaker != null)
@@ -215,26 +231,19 @@ class CastSession(
                     }
                 }.distinctUntilChanged()
             var rejectedToken: String? = null
-            combine(configuration, offline, networkAvailable.withIndex()) { config, isOffline, network ->
-                ConnectionRequest(config, isOffline, network.value, network.index)
-            }.collectLatest { request ->
-                val config = request.configuration
+            combine(configuration, offline, ::Pair).distinctUntilChanged().collectLatest { (config, isOffline) ->
                 val token = config?.ciphertext?.let(decryptToken)
                 when {
                     config == null -> {
                         mutableConnection.value = CastConnectionState.Off
                     }
 
-                    request.offline -> {
+                    isOffline -> {
                         mutableConnection.value = CastConnectionState.Offline
                     }
 
                     token.isNullOrBlank() || token == rejectedToken -> {
                         mutableConnection.value = CastConnectionState.NeedsToken
-                    }
-
-                    !request.networkAvailable -> {
-                        mutableConnection.value = CastConnectionState.Unreachable
                     }
 
                     else -> {
@@ -251,8 +260,21 @@ class CastSession(
     }
 
     fun setForeground(visible: Boolean) {
+        // Before the foreground change, so a connection it starts sees the wake and tries even on a stale network report.
+        if (visible) wakeConnection(Wake.Foreground)
         foreground.value = visible
         if (visible) suspendedUntilForeground.value = false
+    }
+
+    private fun wakeConnection(reason: Wake) {
+        wake.update { pending -> if (pending == Wake.Foreground) pending else reason }
+    }
+
+    private suspend fun awaitWake(): Wake {
+        while (true) {
+            wake.first { it != null }
+            wake.getAndUpdate { null }?.let { return it }
+        }
     }
 
     internal fun suspendUntilForeground() {
@@ -454,17 +476,24 @@ class CastSession(
         val skipped: Int,
     )
 
+    /**
+     * Pauses [playerId]'s queue and reads it for the phone. [releaseGroup] also takes the other speakers out of its
+     * group ("This phone"); stopping casting leaves the group as it is.
+     */
     internal suspend fun handBackQueue(
         playerId: String,
         sourceId: Long,
+        releaseGroup: Boolean = true,
         onReady: suspend (PhoneQueue) -> Unit,
     ) = groups.run(playerId) {
         commandQueue(playerId) { queueId, _ ->
             val leader = requireSpeaker(queueId)
-            pause(queueId)
+            // On an input (TV) the speakers play the input, not the queue, and MA may refuse a pause: leave the
+            // speakers and their group alone and only take the queue.
+            if (!leader.onOtherSource) pause(queueId)
             val imported = readQueueForPhone(queueId, sourceId)
             val members = leader.groupMembers - queueId
-            if (members.isNotEmpty()) changeMembers(queueId, remove = members)
+            if (releaseGroup && members.isNotEmpty() && !leader.onOtherSource) changeMembers(queueId, remove = members)
             onReady(imported)
         }
     }
@@ -578,28 +607,97 @@ class CastSession(
         return PhoneQueue(songs, cursor.coerceAtMost(songs.lastIndex).coerceAtLeast(0), if (keepPosition) position else 0, skipped)
     }
 
+    /**
+     * Keeps one socket open until cancelled. Retries stay [CastConnectionState.Connecting] for [UNREACHABLE_AFTER_MS];
+     * then [CastConnectionState.Unreachable] holds through later retries so the status doesn't flicker. A [Wake] cuts a
+     * backoff short, and while connected it checks the socket instead of replacing it.
+     */
     private suspend fun maintainConnection(
         configuration: Configuration,
         token: String,
-    ) {
-        var backoffMs = INITIAL_BACKOFF_MS
-        while (true) {
-            mutableConnection.value = CastConnectionState.Connecting
-            try {
-                readConnection(configuration, token) { backoffMs = INITIAL_BACKOFF_MS }
-            } catch (failure: MusicAssistantException) {
-                if (failure is MusicAssistantException.AuthFailed) throw failure
-            } finally {
-                api.disconnect()
-                currentPlayers.value = emptyMap()
-                playerUpdates.value = emptyMap()
-                clearQueue()
+    ): Unit =
+        coroutineScope {
+            var backoffMs = INITIAL_BACKOFF_MS
+            var grace: Job? = null
+
+            fun retrying(fresh: Boolean = false) {
+                if (fresh) {
+                    grace?.cancel()
+                    grace = null
+                } else if (mutableConnection.value == CastConnectionState.Unreachable) {
+                    return
+                }
+                mutableConnection.value = CastConnectionState.Connecting
+                if (grace?.isActive != true) {
+                    grace =
+                        launch {
+                            delay(UNREACHABLE_AFTER_MS)
+                            mutableConnection.value = CastConnectionState.Unreachable
+                        }
+                }
             }
-            mutableConnection.value = CastConnectionState.Unreachable
-            delay(backoffMs)
-            backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
+
+            retrying(fresh = true)
+            // Opening the app tries once even when the network report says no: it can be stale after a background block.
+            var tryAnyway = wake.getAndUpdate { null } == Wake.Foreground
+            while (true) {
+                if (network.value != true && !tryAnyway) {
+                    retrying()
+                    combine(network, wake) { available, pending -> available == true || pending != null }.first { it }
+                    if (wake.getAndUpdate { null } == Wake.Foreground) {
+                        retrying(fresh = true)
+                        tryAnyway = true
+                    }
+                    continue
+                }
+                tryAnyway = false
+                var retryNow = false
+                try {
+                    retryNow =
+                        readConnection(configuration, token) {
+                            backoffMs = INITIAL_BACKOFF_MS
+                            grace?.cancel()
+                            grace = null
+                        }
+                } catch (failure: MusicAssistantException) {
+                    if (failure is MusicAssistantException.AuthFailed) throw failure
+                } finally {
+                    api.disconnect()
+                    currentPlayers.value = emptyMap()
+                    playerUpdates.value = emptyMap()
+                    clearQueue()
+                }
+                retrying()
+                if (retryNow || network.value != true) continue
+                when (withTimeoutOrNull(backoffMs) { awaitWake() }) {
+                    null -> {
+                        backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
+                    }
+
+                    Wake.Foreground -> {
+                        backoffMs = INITIAL_BACKOFF_MS
+                        retrying(fresh = true)
+                    }
+
+                    Wake.Network -> {
+                        backoffMs = INITIAL_BACKOFF_MS
+                    }
+                }
+            }
         }
-    }
+
+    /** Whether the socket still answers; an error reply is an answer too. */
+    private suspend fun socketAnswers(): Boolean =
+        withTimeoutOrNull(SOCKET_CHECK_TIMEOUT_MS) {
+            try {
+                api.ping()
+                true
+            } catch (_: MusicAssistantException.Command) {
+                true
+            } catch (_: MusicAssistantException) {
+                false
+            }
+        } ?: false
 
     private fun clearQueue() {
         activeQueue.value = null
@@ -617,152 +715,174 @@ class CastSession(
         activeClock.value = CastClock.fromQueue(queue, wallTimeMs(), nowMs())
     }
 
+    /** Reads one connection until its socket closes; true when it closed because it stopped answering a check. */
     private suspend fun readConnection(
         configuration: Configuration,
         token: String,
         onReady: () -> Unit,
-    ) = coroutineScope {
-        // Preserve full player events received while players/all is in flight.
-        var pendingPlayers: MutableMap<String, MaPlayer?>? = mutableMapOf()
-        var queueId: String? = null
-        var queueRevision = 0L
-        var pendingSeek: Pair<Double, Long>? = null
-        var occurrence: HistoryOccurrence? = null
+    ): Boolean =
+        coroutineScope {
+            // Preserve full player events received while players/all is in flight.
+            var pendingPlayers: MutableMap<String, MaPlayer?>? = mutableMapOf()
+            var queueId: String? = null
+            var queueRevision = 0L
+            var pendingSeek: Pair<Double, Long>? = null
+            var occurrence: HistoryOccurrence? = null
+            val lossesBefore = networkLosses.value
 
-        fun updateTargetQueue(queue: MaPlayerQueue) {
-            val previous = occurrence
-            val item = queue.currentItem
-            if (previous?.item?.queueItemId != item?.queueItemId) {
-                occurrence = item?.let { HistoryOccurrence(it, wallTimeMs()) }
-                if (previous != null && previous.secondsPlayed >= MINIMUM_LISTENED_SECONDS) {
-                    scope.launch {
-                        try {
-                            mapper
-                                .playHistorySnapshot(
-                                    configuration.sourceId,
-                                    previous.item,
-                                    previous.startedAtMs,
-                                    previous.secondsPlayed.toPositionMs(),
-                                )?.let { savePlay(it) }
-                        } catch (cancellation: CancellationException) {
-                            throw cancellation
-                        } catch (failure: Exception) {
-                            Log.w("casting", "failed to save listening history", failure)
+            fun updateTargetQueue(queue: MaPlayerQueue) {
+                val previous = occurrence
+                val item = queue.currentItem
+                if (previous?.item?.queueItemId != item?.queueItemId) {
+                    occurrence = item?.let { HistoryOccurrence(it, wallTimeMs()) }
+                    if (previous != null && previous.secondsPlayed >= MINIMUM_LISTENED_SECONDS) {
+                        scope.launch {
+                            try {
+                                mapper
+                                    .playHistorySnapshot(
+                                        configuration.sourceId,
+                                        previous.item,
+                                        previous.startedAtMs,
+                                        previous.secondsPlayed.toPositionMs(),
+                                    )?.let { savePlay(it) }
+                            } catch (cancellation: CancellationException) {
+                                throw cancellation
+                            } catch (failure: Exception) {
+                                Log.w("casting", "failed to save listening history", failure)
+                            }
                         }
                     }
+                } else if (previous != null && item != null) {
+                    occurrence = previous.copy(item = item)
                 }
-            } else if (previous != null && item != null) {
-                occurrence = previous.copy(item = item)
+                updateQueue(queue)
             }
-            updateQueue(queue)
-        }
 
-        fun updatePlayer(
-            id: String,
-            player: MaPlayer?,
-        ) {
-            val pending = pendingPlayers
-            if (pending != null) {
-                pending[id] = player
-            } else {
-                currentPlayers.value = currentPlayers.value.withPlayer(id, player)
+            fun updatePlayer(
+                id: String,
+                player: MaPlayer?,
+            ) {
+                val pending = pendingPlayers
+                if (pending != null) {
+                    pending[id] = player
+                } else {
+                    currentPlayers.value = currentPlayers.value.withPlayer(id, player)
+                }
             }
-        }
 
-        val events =
-            launch(start = CoroutineStart.UNDISPATCHED) {
-                api.events.collect { event ->
-                    when (event) {
-                        is MaEvent.PlayerAdded -> {
-                            updatePlayer(event.player.playerId, event.player)
-                        }
-
-                        is MaEvent.PlayerUpdated -> {
-                            val id = event.player.playerId
-                            updatePlayer(id, event.player)
-                            playerUpdates.value = playerUpdates.value + (id to GroupPlayerUpdate(++playerUpdateRevision, event.player))
-                        }
-
-                        is MaEvent.PlayerRemoved -> {
-                            updatePlayer(event.playerId, null)
-                            playerUpdates.value = playerUpdates.value - event.playerId
-                        }
-
-                        is MaEvent.QueueUpdated -> {
-                            if (event.queue.queueId == queueId) {
-                                queueRevision++
-                                pendingSeek = null
-                                updateTargetQueue(event.queue)
+            val events =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    api.events.collect { event ->
+                        when (event) {
+                            is MaEvent.PlayerAdded -> {
+                                updatePlayer(event.player.playerId, event.player)
                             }
-                        }
 
-                        is MaEvent.QueueItemsUpdated -> {
-                            queueRoute.value?.takeIf { it.queueId == event.queueId }?.let {
-                                queueRoute.value = it.copy(revision = it.revision + 1)
+                            is MaEvent.PlayerUpdated -> {
+                                val id = event.player.playerId
+                                updatePlayer(id, event.player)
+                                playerUpdates.value = playerUpdates.value + (id to GroupPlayerUpdate(++playerUpdateRevision, event.player))
                             }
-                        }
 
-                        is MaEvent.QueueTimeUpdated -> {
-                            if (event.queueId == queueId) {
-                                val now = nowMs()
-                                val clock = activeClock.value
-                                if (clock == null) {
-                                    pendingSeek = event.elapsedSeconds to now
-                                } else {
-                                    activeClock.value = clock.seek(event.elapsedSeconds, now)
+                            is MaEvent.PlayerRemoved -> {
+                                updatePlayer(event.playerId, null)
+                                playerUpdates.value = playerUpdates.value - event.playerId
+                            }
+
+                            is MaEvent.QueueUpdated -> {
+                                if (event.queue.queueId == queueId) {
+                                    queueRevision++
+                                    pendingSeek = null
+                                    updateTargetQueue(event.queue)
+                                }
+                            }
+
+                            is MaEvent.QueueItemsUpdated -> {
+                                queueRoute.value?.takeIf { it.queueId == event.queueId }?.let {
+                                    queueRoute.value = it.copy(revision = it.revision + 1)
+                                }
+                            }
+
+                            is MaEvent.QueueTimeUpdated -> {
+                                if (event.queueId == queueId) {
+                                    val now = nowMs()
+                                    val clock = activeClock.value
+                                    if (clock == null) {
+                                        pendingSeek = event.elapsedSeconds to now
+                                    } else {
+                                        activeClock.value = clock.seek(event.elapsedSeconds, now)
+                                    }
+                                }
+                            }
+
+                            is MaEvent.MediaItemPlayed -> {
+                                val current = occurrence
+                                val seconds = event.secondsPlayed
+                                if (current != null && event.uri != null && event.uri == current.item.mediaItem?.uri &&
+                                    seconds != null && seconds.isFinite() && seconds >= 0
+                                ) {
+                                    occurrence = current.copy(secondsPlayed = seconds)
                                 }
                             }
                         }
+                    }
+                }
+            api.connect(configuration.url, token)
+            val snapshot = api.players().associateBy { it.playerId }.toMutableMap()
+            pendingPlayers.orEmpty().forEach { (id, player) ->
+                if (player == null) snapshot.remove(id) else snapshot[id] = player
+            }
+            pendingPlayers = null
+            currentPlayers.value = snapshot.toMap()
+            onReady()
+            mutableConnection.value = CastConnectionState.Connected
 
-                        is MaEvent.MediaItemPlayed -> {
-                            val current = occurrence
-                            val seconds = event.secondsPlayed
-                            if (current != null && event.uri != null && event.uri == current.item.mediaItem?.uri &&
-                                seconds != null && seconds.isFinite() && seconds >= 0
-                            ) {
-                                occurrence = current.copy(secondsPlayed = seconds)
+            val queues =
+                launch {
+                    combine(currentPlayers, target) { speakers, playerId -> speakers[playerId]?.queueId }
+                        .distinctUntilChanged()
+                        .collectLatest { id ->
+                            queueId = id
+                            occurrence = null
+                            pendingSeek = null
+                            clearQueue()
+                            if (id != null) {
+                                queueRoute.value = QueueRoute(configuration.sourceId, id)
+                                val revision = queueRevision
+                                val queue = api.queue(id)
+                                if (revision == queueRevision) {
+                                    updateTargetQueue(queue)
+                                    pendingSeek?.let { (seconds, sampledAt) ->
+                                        activeClock.value = activeClock.value?.seek(seconds, sampledAt)
+                                    }
+                                    pendingSeek = null
+                                }
                             }
+                        }
+                }
+            var stoppedAnswering = false
+            val supervision =
+                launch {
+                    launch {
+                        networkLosses.first { it != lossesBefore }
+                        api.disconnect()
+                    }
+                    while (true) {
+                        awaitWake()
+                        if (!socketAnswers()) {
+                            Log.i("casting", "Music Assistant stopped answering; reconnecting")
+                            stoppedAnswering = true
+                            api.disconnect()
+                            break
                         }
                     }
                 }
-            }
-        api.connect(configuration.url, token)
-        val snapshot = api.players().associateBy { it.playerId }.toMutableMap()
-        pendingPlayers.orEmpty().forEach { (id, player) ->
-            if (player == null) snapshot.remove(id) else snapshot[id] = player
+            api.connection.first { it !is MaConnectionState.Connected }
+            supervision.cancel()
+            queues.cancel()
+            events.cancel()
+            stoppedAnswering
         }
-        pendingPlayers = null
-        currentPlayers.value = snapshot.toMap()
-        onReady()
-        mutableConnection.value = CastConnectionState.Connected
-
-        val queues =
-            launch {
-                combine(currentPlayers, target) { speakers, playerId -> speakers[playerId]?.queueId }
-                    .distinctUntilChanged()
-                    .collectLatest { id ->
-                        queueId = id
-                        occurrence = null
-                        pendingSeek = null
-                        clearQueue()
-                        if (id != null) {
-                            queueRoute.value = QueueRoute(configuration.sourceId, id)
-                            val revision = queueRevision
-                            val queue = api.queue(id)
-                            if (revision == queueRevision) {
-                                updateTargetQueue(queue)
-                                pendingSeek?.let { (seconds, sampledAt) ->
-                                    activeClock.value = activeClock.value?.seek(seconds, sampledAt)
-                                }
-                                pendingSeek = null
-                            }
-                        }
-                    }
-            }
-        api.connection.first { it !is MaConnectionState.Connected }
-        queues.cancel()
-        events.cancel()
-    }
 
     private fun Map<String, MaPlayer>.withPlayer(
         id: String,
@@ -773,6 +893,10 @@ class CastSession(
         const val MINIMUM_LISTENED_SECONDS = 30.0
         const val INITIAL_BACKOFF_MS = 1_000L
         const val MAX_BACKOFF_MS = 30_000L
+
+        /** Below `CAST_CONNECT_TIMEOUT_MS`, which waits for the first state other than Off or Connecting. */
+        const val UNREACHABLE_AFTER_MS = 5_000L
+        const val SOCKET_CHECK_TIMEOUT_MS = 3_000L
         const val PLAYER_UPDATE_DELAY_MS = 100L
         const val IDLE_OUTPUT_TIMEOUT_MS = 60 * 60 * 1_000L
         const val IDLE_OUTPUT_RETRY_MS = 60_000L
