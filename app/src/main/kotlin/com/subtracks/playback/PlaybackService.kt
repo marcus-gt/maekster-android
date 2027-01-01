@@ -197,7 +197,16 @@ class PlaybackService : MediaLibraryService() {
                 SingletonImageLoader.get(this),
             )
         artworkLoader = loader
-        val router = AutoPlayRouter(koin.get(), koin.get(), koin.get(), koin.get(), koin.get(), koin.get())
+        val router =
+            AutoPlayRouter(
+                koin.get(),
+                koin.get(),
+                koin.get(),
+                koin.get(),
+                koin.get(),
+                koin.get(),
+                sortNameMode = koin.get<UserPreferences>().sortNameMode(),
+            )
         session =
             MediaLibrarySession
                 .Builder(this, player, libraryCallback(router))
@@ -213,7 +222,11 @@ class PlaybackService : MediaLibraryService() {
                 .build()
                 .also(::addSession)
         // Tell a connected car to reload Home, debounced so the grid doesn't reorder under the driver's finger.
-        homeChangesJob = scope.launch { notifyHomeChanges(router) }
+        homeChangesJob =
+            scope.launch {
+                launch { notifyHomeChanges(router) }
+                notifyLibraryChanges(router)
+            }
 
         val target = koin.get<PlaybackController>().target
         val cast = koin.get<CastSession>()
@@ -269,6 +282,25 @@ class PlaybackService : MediaLibraryService() {
             .drop(1)
             .debounce(HOME_CHANGE_DEBOUNCE_MS)
             .collect { session?.notifyChildrenChanged(AutoPlayRouter.HOME, 0, null) }
+    }
+
+    @kotlin.OptIn(FlowPreview::class)
+    private suspend fun notifyLibraryChanges(router: AutoPlayRouter) {
+        router
+            .libraryChanges()
+            .drop(1)
+            .debounce(HOME_CHANGE_DEBOUNCE_MS)
+            .collect {
+                val session = session ?: return@collect
+                for (node in listOf(
+                    AutoPlayRouter.LIBRARY,
+                    AutoPlayRouter.LIB_PLAYLISTS,
+                    AutoPlayRouter.LIB_ALBUMS,
+                    AutoPlayRouter.LIB_ARTISTS,
+                )) {
+                    session.notifyChildrenChanged(node, 0, null)
+                }
+            }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {

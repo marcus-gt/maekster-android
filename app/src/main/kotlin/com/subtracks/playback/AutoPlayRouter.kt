@@ -13,11 +13,24 @@ import androidx.paging.PagingSource
 import com.subtracks.R
 import com.subtracks.data.audiomuse.MoodRadioResult
 import com.subtracks.data.audiomuse.RadioMood
+import com.subtracks.data.db.LetterBucket
 import com.subtracks.data.db.SubtracksDatabase
+import com.subtracks.data.db.albumsPageQuery
+import com.subtracks.data.db.artistsPageQuery
+import com.subtracks.data.db.letterBucketsQuery
+import com.subtracks.data.db.libraryCountQuery
+import com.subtracks.data.db.playlistsPageQuery
 import com.subtracks.data.mix.MixSeed
 import com.subtracks.data.model.Album
 import com.subtracks.data.model.PinKind
 import com.subtracks.data.model.PinnedItem
+import com.subtracks.data.model.Playlist
+import com.subtracks.data.prefs.AlbumSort
+import com.subtracks.data.prefs.ArtistSort
+import com.subtracks.data.prefs.LibraryListTab
+import com.subtracks.data.prefs.ListQuery
+import com.subtracks.data.prefs.PlaylistSort
+import com.subtracks.data.prefs.SortNameMode
 import com.subtracks.data.repo.DownloadRepository
 import com.subtracks.data.repo.QueueRepository
 import com.subtracks.data.repo.SourceRepository
@@ -60,6 +73,8 @@ internal class AutoPlayRouter(
     private val downloads: DownloadRepository,
     private val queues: QueueRepository,
     private val mixes: AutoMixes,
+    /** The phone's name sort setting, so the car's A-Z lists match the Library's. */
+    private val sortNameMode: Flow<SortNameMode> = flowOf(SortNameMode.SortName),
 ) {
     suspend fun children(
         context: Context,
@@ -68,7 +83,7 @@ internal class AutoPlayRouter(
         if (parent == ROOT) {
             return listOf(
                 browseItem(HOME, context.getString(R.string.navigation_tabs_home), extras = gridChildren()),
-                browseItem(LIBRARY, context.getString(R.string.navigation_tabs_library)),
+                browseItem(LIBRARY, context.getString(R.string.navigation_tabs_library), extras = listChildren()),
             )
         }
         val source =
@@ -78,7 +93,11 @@ internal class AutoPlayRouter(
         val parts = parent.split('/').map(Uri::decode)
         return when {
             parent == HOME -> home(context, src)
-            parent == LIBRARY -> listOfNotNull(firstAlbum(src)?.let { albumTile(context, src, it) })
+            parent == LIBRARY -> library(context, src)
+            parent == LIB_PLAYLISTS -> playlists(context, src)
+            parent == LIB_ALBUMS -> lettered(context, src, artists = false)
+            parent == LIB_ARTISTS -> lettered(context, src, artists = true)
+            parts.size == 5 && parts[0] == LIBRARY -> letterPart(context, src, parts)
             parent == ADDED -> albums(src, MORE_LIMIT, recentlyPlayed = false).map { albumTile(context, src, it) }
             parent == PLAYED -> albums(src, MORE_LIMIT, recentlyPlayed = true).map { albumTile(context, src, it) }
             parent == STATIONS -> stations(context, src)
@@ -98,6 +117,11 @@ internal class AutoPlayRouter(
     ): MediaItem? {
         if (mediaId in setOf(HOME, LIBRARY)) return children(context, ROOT).firstOrNull { it.mediaId == mediaId }
         if (mediaId.startsWith("$HOME/")) return homeNode(context, mediaId)
+        if (mediaId.startsWith("$LIBRARY/")) {
+            val segments = mediaId.split('/')
+            val parent = if (segments.size > 2) segments.take(2).joinToString("/") else LIBRARY
+            return children(context, parent).firstOrNull { it.mediaId == mediaId }
+        }
         val parts = mediaId.split('/').map(Uri::decode)
         val parent =
             when {
@@ -204,6 +228,165 @@ internal class AutoPlayRouter(
         return (if (recentlyPlayed) library.recentlyPlayedAlbums(src, limit) else library.recentlyAddedAlbums(src, limit)).first()
     }
 
+    // ---- Library ----
+
+    /** The playing album and artist (when the library has them), then Playlists, Albums and Artists; empty rows hidden. */
+    private suspend fun library(
+        context: Context,
+        src: Long,
+    ): List<MediaItem> {
+        val library = db.libraryDao()
+        val items = mutableListOf<MediaItem>()
+        val playing =
+            playback.state.value.item
+                ?.takeIf { (it.sourceId ?: src) == src }
+        val nowPlaying = context.getString(R.string.now_playing_header)
+        playing?.albumId?.let { library.albumOnce(src, it) }?.let { album ->
+            items +=
+                browseItem(
+                    nodeId("album", src.toString(), album.id),
+                    context.getString(R.string.auto_current_album),
+                    subtitle = album.name,
+                    artwork = album.coverArt?.let { AutoArtUris.cover(context, src, it) },
+                    extras = groupExtras(nowPlaying),
+                )
+        }
+        playing?.artistId?.let { library.artistOnce(src, it) }?.let { artist ->
+            items +=
+                browseItem(
+                    nodeId("artist", src.toString(), artist.id),
+                    context.getString(R.string.auto_current_artist),
+                    subtitle = artist.name,
+                    artwork = AutoArtUris.artist(context, src, artist.id),
+                    extras = groupExtras(nowPlaying).apply { putAll(gridChildren(browsableOnly = true)) },
+                )
+        }
+        val group = context.getString(R.string.navigation_tabs_library)
+        if (playlistRows(src, 1).isNotEmpty()) {
+            items +=
+                browseItem(
+                    LIB_PLAYLISTS,
+                    context.getString(R.string.resources_playlist_name),
+                    extras = groupExtras(group).apply { putAll(gridChildren()) },
+                )
+        }
+        for ((id, title, artists) in listOf(
+            Triple(LIB_ALBUMS, R.string.resources_album_name, false),
+            Triple(LIB_ARTISTS, R.string.resources_artist_name, true),
+        )) {
+            val total = count(src, artists)
+            if (total == 0L) continue
+            // Letters are a list of rows; a short list shows its albums or artists straight away as a grid.
+            val style = if (total > LETTER_THRESHOLD) listChildren() else gridChildren(browsableOnly = true)
+            items += browseItem(id, context.getString(title), extras = groupExtras(group).apply { putAll(style) })
+        }
+        return items
+    }
+
+    /** Online the phone's Home order (newest change first); offline the downloaded ones by name, as the phone's offline Home. */
+    private suspend fun playlistRows(
+        src: Long,
+        limit: Int,
+    ): List<Playlist> {
+        val library = db.libraryDao()
+        if (!playback.offline) return library.recentlyChangedPlaylists(src, limit).first()
+        return library.playlistsWindow(playlistsPageQuery(src, "", PlaylistSort.Name, false, downloaded = true, window = 0 until limit))
+    }
+
+    private suspend fun playlists(
+        context: Context,
+        src: Long,
+    ): List<MediaItem> = playlistRows(src, MORE_LIMIT).map { playlistTile(context, src, it.id, it.name, it.coverArt) }
+
+    private suspend fun count(
+        src: Long,
+        artists: Boolean,
+    ): Long = db.libraryDao().countOnce(libraryCountQuery(src, artists, playback.offline))
+
+    /**
+     * Albums or Artists by name. Up to [LETTER_THRESHOLD] they show directly; above it, one row per letter, as the
+     * Library's letter index, and a letter with more than [MORE_LIMIT] entries is split into numbered parts, so no car
+     * list is longer than [MORE_LIMIT]. See [letterRows] for libraries too big for that.
+     */
+    private suspend fun lettered(
+        context: Context,
+        src: Long,
+        artists: Boolean,
+    ): List<MediaItem> {
+        val total = count(src, artists).toInt()
+        if (total <= LETTER_THRESHOLD) return window(context, src, artists, 0 until total)
+        return letterRows(letterParts(src, artists, total)).map { partItem(context, src, artists, it) }
+    }
+
+    /**
+     * `library/<albums|artists>/<src>/<first>/<last>`: that stretch of the name-sorted list, or, for a whole letter of
+     * a very large library, that letter's parts.
+     */
+    private suspend fun letterPart(
+        context: Context,
+        src: Long,
+        parts: List<String>,
+    ): List<MediaItem> {
+        val first = parts[3].toIntOrNull()
+        val last = parts[4].toIntOrNull()
+        val artists =
+            when (parts[1]) {
+                "albums" -> false
+                "artists" -> true
+                else -> return emptyList()
+            }
+        if (parts[2] != src.toString() || first == null || last == null || first < 0 || last < first) return emptyList()
+        if (last - first < MORE_LIMIT) return window(context, src, artists, first..last)
+        return letterParts(src, artists, count(src, artists).toInt())
+            .filter { it.range.first >= first && it.range.last <= last }
+            .take(MORE_LIMIT)
+            .map { partItem(context, src, artists, it) }
+    }
+
+    private suspend fun letterParts(
+        src: Long,
+        artists: Boolean,
+        total: Int,
+    ): List<LetterPart> {
+        val tab = if (artists) LibraryListTab.Artists else LibraryListTab.Albums
+        val query = ListQuery(sort = AlbumSort.Name.name, downloaded = playback.offline)
+        return letterParts(db.libraryDao().letterBucketsOnce(letterBucketsQuery(src, tab, query, "", sortNameMode.first())), total)
+    }
+
+    private fun partItem(
+        context: Context,
+        src: Long,
+        artists: Boolean,
+        part: LetterPart,
+    ) = browseItem(
+        "$LIBRARY/${if (artists) "artists" else "albums"}/$src/${part.range.first}/${part.range.last}",
+        if (part.count == 1) part.letter else context.getString(R.string.auto_letter_part, part.letter, part.index, part.count),
+        // A whole letter of a very large library opens a list of its parts; anything else opens its tiles.
+        extras = if (part.range.last - part.range.first >= MORE_LIMIT) listChildren() else gridChildren(browsableOnly = true),
+    )
+
+    /** Rows [range] of the Library's name-sorted Albums or Artists list (offline, the downloaded list). */
+    private suspend fun window(
+        context: Context,
+        src: Long,
+        artists: Boolean,
+        range: IntRange,
+    ): List<MediaItem> {
+        if (range.isEmpty()) return emptyList()
+        val mode = sortNameMode.first()
+        val offline = playback.offline
+        val library = db.libraryDao()
+        return if (artists) {
+            library
+                .artistsWindow(artistsPageQuery(src, 0, "", ArtistSort.Name, false, offline, mode, range))
+                .map { artistTile(context, src, it.id, it.name) }
+        } else {
+            library
+                .albumsWindow(albumsPageQuery(src, 0, "", AlbumSort.Name, false, offline, mode, range))
+                .map { albumTile(context, src, it) }
+        }
+    }
+
     // ---- Radio ----
 
     private suspend fun stations(
@@ -308,12 +491,6 @@ internal class AutoPlayRouter(
         browseItem("act/play/$node", context.getString(R.string.controls_play), playable = true),
         browseItem("act/shuffle/$node", context.getString(R.string.controls_shuffle), playable = true),
     )
-
-    private suspend fun firstAlbum(sourceId: Long): Album? {
-        val library = db.libraryDao()
-        if (!playback.offline) return library.recentlyAddedAlbums(sourceId, 1).first().firstOrNull()
-        return library.downloadedAlbums(sourceId).firstPage(1).firstOrNull()
-    }
 
     private data class Track(
         val item: MediaItem,
@@ -575,6 +752,34 @@ internal class AutoPlayRouter(
                 }
             }.distinctUntilChanged()
 
+    /**
+     * Fires when what Library shows may have changed: server, offline mode, the name sort, the playing album or artist,
+     * or the lists themselves (their letter index moves whenever a sync adds or removes an entry).
+     */
+    @kotlin.OptIn(ExperimentalCoroutinesApi::class)
+    fun libraryChanges(): Flow<Any> =
+        combine(sources.activeSourceId(), sources.offline, sortNameMode) { id, offline, mode -> Triple(id, offline, mode) }
+            .distinctUntilChanged()
+            .flatMapLatest { (src, offline, mode) ->
+                if (src == null) {
+                    flowOf(listOf<Any?>(null, offline))
+                } else {
+                    val library = db.libraryDao()
+                    val query = ListQuery(sort = AlbumSort.Name.name, downloaded = offline)
+                    combine(
+                        playback.state
+                            .map {
+                                it.item?.let { item ->
+                                    listOf(item.sourceId, item.albumId, item.artistId)
+                                }
+                            }.distinctUntilChanged(),
+                        library.letterBuckets(letterBucketsQuery(src, LibraryListTab.Albums, query, "", mode)),
+                        library.letterBuckets(letterBucketsQuery(src, LibraryListTab.Artists, query, "", mode)),
+                        library.recentlyChangedPlaylists(src, MORE_LIMIT).map { playlists -> playlists.map { it.id to it.name } },
+                    ) { playing, albums, artists, playlists -> listOf(src, offline, mode, playing, albums, artists, playlists) }
+                }
+            }.distinctUntilChanged()
+
     private suspend fun playableSource(): Long {
         check(playback.target.value == PlaybackTarget.Phone)
         val source = requireNotNull(sources.activeConfig().first()?.takeUnless { it.needsSignIn })
@@ -597,6 +802,12 @@ internal class AutoPlayRouter(
         const val PLAYED = "home/played"
         const val STATIONS = "home/stations"
         const val MOOD_RADIO = "home/moodradio"
+        const val LIB_PLAYLISTS = "library/playlists"
+        const val LIB_ALBUMS = "library/albums"
+        const val LIB_ARTISTS = "library/artists"
+
+        /** Albums or artists above this count get A-Z rows instead of one grid. */
+        const val LETTER_THRESHOLD = 60
 
         /** Tiles per Home shelf before More. */
         const val SHELF_LIMIT = 6
@@ -623,6 +834,12 @@ internal class AutoPlayRouter(
                 putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_SINGLE_ITEM, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_CATEGORY_GRID_ITEM)
             }
 
+        /** A node whose browsable children the car shows as plain rows. */
+        private fun listChildren() =
+            Bundle().apply {
+                putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM)
+            }
+
         /** A node whose children the car shows as an artwork grid. */
         private fun gridChildren(browsableOnly: Boolean = false) =
             Bundle().apply {
@@ -632,6 +849,46 @@ internal class AutoPlayRouter(
                 }
             }
     }
+}
+
+internal data class LetterPart(
+    val letter: String,
+    /** Positions in the name-sorted list, inclusive. */
+    val range: IntRange,
+    /** 1-based part of the letter, of [count]. */
+    val index: Int,
+    val count: Int,
+)
+
+/** Splits the letter index of a [total]-row list into parts of at most [size] rows, in list order. */
+internal fun letterParts(
+    buckets: List<LetterBucket>,
+    total: Int,
+    size: Int = AutoPlayRouter.MORE_LIMIT,
+): List<LetterPart> =
+    buckets.flatMapIndexed { i, bucket ->
+        val end = (buckets.getOrNull(i + 1)?.position ?: total).coerceAtMost(total)
+        if (end <= bucket.position) return@flatMapIndexed emptyList()
+        val count = (end - bucket.position + size - 1) / size
+        (0 until count).map { part ->
+            val first = bucket.position + part * size
+            LetterPart(bucket.letter, first..minOf(first + size, end) - 1, part + 1, count)
+        }
+    }
+
+/**
+ * The rows of the car's Albums or Artists list: every part while they fit one list of [limit], else one row per letter
+ * (each opening its parts), so even a library of many thousand albums stays reachable within bounded lists.
+ */
+internal fun letterRows(
+    parts: List<LetterPart>,
+    limit: Int = AutoPlayRouter.MORE_LIMIT,
+): List<LetterPart> {
+    if (parts.size <= limit) return parts
+    return parts
+        .groupBy { it.letter }
+        .map { (letter, ofLetter) -> LetterPart(letter, ofLetter.first().range.first..ofLetter.last().range.last, 1, 1) }
+        .take(limit)
 }
 
 private suspend fun <T : Any> PagingSource<Int, T>.firstPage(size: Int): List<T> =
@@ -644,6 +901,7 @@ internal fun browseItem(
     browsable: Boolean = !playable,
     artwork: Uri? = null,
     extras: Bundle? = null,
+    subtitle: String? = null,
 ): MediaItem =
     MediaItem
         .Builder()
@@ -652,6 +910,7 @@ internal fun browseItem(
             MediaMetadata
                 .Builder()
                 .setTitle(title)
+                .setSubtitle(subtitle)
                 .setIsBrowsable(browsable)
                 .setIsPlayable(playable)
                 .setArtworkUri(artwork)

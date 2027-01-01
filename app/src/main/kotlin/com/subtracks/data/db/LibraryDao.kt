@@ -961,6 +961,22 @@ interface LibraryDao {
     @RawQuery(observedEntities = [Playlist::class, PlaylistUsage::class])
     fun playlistsPaging(query: RoomRawQuery): PagingSource<Int, Playlist>
 
+    // One-shot reads of a windowed list query, for Android Auto, whose browse lists cannot page (AA-04).
+    @RawQuery
+    suspend fun albumsWindow(query: RoomRawQuery): List<Album>
+
+    @RawQuery
+    suspend fun artistsWindow(query: RoomRawQuery): List<Artist>
+
+    @RawQuery
+    suspend fun playlistsWindow(query: RoomRawQuery): List<Playlist>
+
+    @RawQuery
+    suspend fun letterBucketsOnce(query: RoomRawQuery): List<LetterBucket>
+
+    @RawQuery
+    suspend fun countOnce(query: RoomRawQuery): Long
+
     @RawQuery(observedEntities = [VisibleSong::class, VisibleAlbum::class, SongSearch::class])
     fun songsPaging(query: RoomRawQuery): PagingSource<Int, AlbumSongItem>
 

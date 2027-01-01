@@ -142,6 +142,26 @@ class QueryTimingMeasurementTest {
         timed("home recently starred") { dao.recentlyStarredSongs(1, 20).first() }
         timed("home genres") { dao.genresByMostPlayed(1).first() }
         timed("home decades") { dao.decades(1).first() }
+        // Android Auto's Library (AA-04): the count, the letter index and one bounded window; no full list is read.
+        timed("auto albums count") { dao.countOnce(libraryCountQuery(1, artists = false, downloaded = false)) }
+        timed("auto albums letters") {
+            dao.letterBucketsOnce(
+                letterBucketsQuery(
+                    1,
+                    com.subtracks.data.prefs.LibraryListTab.Albums,
+                    com.subtracks.data.prefs
+                        .ListQuery(AlbumSort.Name.name),
+                    "",
+                    com.subtracks.data.prefs.SortNameMode.SortName,
+                ),
+            )
+        }
+        timed("auto albums window (deep)") {
+            dao.albumsWindow(albumsPageQuery(1, 0, "", AlbumSort.Name, false, false, window = 1000..1099))
+        }
+        timed("auto artists window (downloaded)") {
+            dao.artistsWindow(artistsPageQuery(1, 0, "", ArtistSort.Name, false, true, window = 0..99))
+        }
         timed("recompute aggregates") { dao.recomputeAggregates(1) }
     }
 
