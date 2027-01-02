@@ -19,6 +19,13 @@ class InstantMixPlayer internal constructor(
     suspend fun play(
         seed: MixSeed,
         expectedSourceId: Long? = null,
+    ): Boolean = play(seed, expectedSourceId) { sourceId, songIds, label -> start(sourceId, songIds, label) }
+
+    /** As [play], but the mix starts through [start] (Android Auto hands it to its session). */
+    internal suspend fun play(
+        seed: MixSeed,
+        expectedSourceId: Long?,
+        start: suspend (sourceId: Long, songIds: List<String>, sourceLabel: String) -> Unit,
     ): Boolean {
         val sourceId = activeSourceId() ?: return false
         if (expectedSourceId != null && sourceId != expectedSourceId) return false

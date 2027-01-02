@@ -183,6 +183,14 @@ interface QueueDao {
         limit: Int,
     ): List<PlaylistSongItem>
 
+    @Query(
+        "SELECT songId FROM song_downloads WHERE sourceId = :sourceId AND status = 'Completed' AND songId IN (:songIds)",
+    )
+    suspend fun completedSongIds(
+        sourceId: Long,
+        songIds: List<String>,
+    ): List<String>
+
     @Query("$ALBUM_SONGS_SQL LIMIT :limit OFFSET :offset")
     suspend fun albumSongs(
         sourceId: Long,

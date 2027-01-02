@@ -44,3 +44,19 @@ Secondary flows, fuller assistive-technology coverage and advanced accessibility
 - [ ] Install the first APK and update in place from a second release with a higher version code using Obtainium. Confirm package name, signer, settings, downloaded files and queue are retained.
 
 See [GitHub APK release procedure](RELEASING_ANDROID.md).
+
+## M4.5 — Android Auto
+
+Record DHU and real-car results separately; a DHU pass is not a car pass. Install a non-Play build and enable Android
+Auto's Unknown sources first (see the README). Spec: [ANDROID_AUTO_SPEC.md](ANDROID_AUTO_SPEC.md) §10.
+
+- [ ] Force-stop maekster, then start Android Auto: the app is listed, Home loads, and the media card resumes the saved queue paused.
+- [ ] Home: Pinned, Recently added and played (+ More), Radio. An album Play, a mid-album track, Smart shuffle and a mood radio each play with gapless transitions.
+- [ ] Library: Current album and artist while playing; Playlists newest change first; a large Albums list by letter and a split letter.
+- [ ] Now Playing: the heart toggles the favourite; Instant Mix starts a mix of the playing song online and in offline mode. The phone's notification shows the heart only.
+- [ ] Failures show a short message in the car: a mood radio without AudioMuse, a mix in offline mode with nothing downloaded, a tap while casting to a speaker.
+- [ ] Airplane mode with offline mode on: Home keeps downloaded pins and mixes; Library lists downloaded albums, artists and playlists.
+- [ ] Switch servers on the phone: the car reloads within a few seconds and an old tile starts nothing.
+- [ ] A real drive: the above in the owner's car, with navigation running.
+
+Buffering while a mood radio or mix builds is not shown yet: the car keeps the previous state until the mix starts.

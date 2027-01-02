@@ -5,6 +5,7 @@ import android.content.res.Resources
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.subtracks.TEST_TIMEOUT_MS
+import com.subtracks.awaitUntil
 import com.subtracks.cancelAndJoinBlocking
 import com.subtracks.data.db.SubtracksDatabase
 import com.subtracks.data.db.createTestDatabase
@@ -37,6 +38,7 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
@@ -50,6 +52,9 @@ class SyncManagerTest {
     private val messages = CopyOnWriteArrayList<String>()
     private lateinit var server: MockWebServer
     private lateinit var resources: Resources
+
+    @Volatile
+    private var clock = 1_000_000L
 
     @Before
     fun setUp() {
@@ -77,6 +82,7 @@ class SyncManagerTest {
                 preferences = preferences,
                 showMessage = { messages += it.resolve(resources) },
                 scope = scope,
+                now = { clock },
             )
         server = MockWebServer()
         server.start()
@@ -96,7 +102,53 @@ class SyncManagerTest {
             withTimeout(TEST_TIMEOUT_MS) { manager.status.first { it is SyncStatus.Failed } }
 
             assertEquals(listOf("No server configured"), messages)
-            assertTrue(preferences.lastSyncAt().first() > 0)
+            // A failed attempt is not a sync: it must not hold off the next automatic one for a whole interval.
+            assertEquals(0L, preferences.lastSyncAt().first())
+        }
+
+    @Test
+    fun aFailedSyncHoldsOffAutomaticSyncsForAWhileButNeverAManualOne() =
+        runBlocking {
+            val artistRequests = AtomicInteger()
+            val failing = AtomicBoolean(true)
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        if (request.path?.startsWith("/rest/getArtists.view") == true) {
+                            artistRequests.incrementAndGet()
+                            if (failing.get()) return MockResponse().setResponseCode(500)
+                        }
+                        return healthyDispatcher().dispatch(request)
+                    }
+                }
+            sourceRepository.addSource("Local", server.url("/").toString(), "u", "p", useTokenAuth = false)
+
+            manager.requestAutoSync()
+            awaitUntil("waiting for the failed sync") { artistRequests.get() == 1 && manager.status.value is SyncStatus.Failed }
+            assertEquals(0L, preferences.lastSyncAt().first())
+
+            // Reopening the app asks again at once; it waits.
+            clock += SYNC_RETRY_AFTER_FAILURE_MS - 1
+            manager.requestAutoSync()
+            Thread.sleep(300)
+            assertEquals(1, artistRequests.get())
+
+            clock += 1
+            manager.requestAutoSync()
+            awaitUntil("waiting for the automatic retry") { artistRequests.get() == 2 && manager.status.value is SyncStatus.Failed }
+
+            manager.requestSync()
+            awaitUntil("waiting for the manual sync") { artistRequests.get() == 3 && manager.status.value is SyncStatus.Failed }
+
+            failing.set(false)
+            clock += 1
+            val attemptedAt = clock
+            manager.requestSync()
+            awaitUntil("waiting for the successful sync") { manager.status.value is SyncStatus.Success }
+            assertEquals(attemptedAt, preferences.lastSyncAt().first())
+            clock += 1
+            manager.requestAutoSync()
+            awaitUntil("waiting for the next automatic sync") { artistRequests.get() == 5 }
         }
 
     @Test

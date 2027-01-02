@@ -76,6 +76,10 @@ class MediaItemTest {
         assertEquals("s1", item.mediaId)
         assertEquals("Song", item.mediaMetadata.title.toString())
         assertEquals(CoverArtArtwork.uri("al1"), item.mediaMetadata.artworkUri)
+        // With its server known, the artwork is the car's content:// URI, so Android Auto's media card can show it.
+        val withSource = queueMediaItem(song.copy(sourceId = 3), local = null, stream = "http://server/stream?s=s1", transcode = false)
+        assertEquals(CoverArtArtwork.uri("al1", 3), withSource.mediaMetadata.artworkUri)
+        assertEquals("content", withSource.mediaMetadata.artworkUri?.scheme)
     }
 
     @Test

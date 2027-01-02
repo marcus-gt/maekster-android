@@ -878,7 +878,7 @@ are recorded in the [M4 handoff](handoffs/M4-release-readiness.md). The four rel
 | P1 | M4.4 | [Resume and Smart Shuffle shortcuts](https://github.com/marcus-gt/maekster-android/issues/20) |
 | P2 | M4.2 | [Tablet and foldable layouts](https://github.com/marcus-gt/maekster-android/issues/21) |
 | P2 | M4.3 | [Home-screen widget](https://github.com/marcus-gt/maekster-android/issues/22) |
-| P2 | M4.5 | [Android Auto and Automotive](https://github.com/marcus-gt/maekster-android/issues/23) |
+| P2 | M4.5 | [Android Auto and Automotive](https://github.com/marcus-gt/maekster-android/issues/23); Android Auto v1 slices AA-01 to AA-05b are in code on `feature/android-auto` ([spec](ANDROID_AUTO_SPEC.md), PR #123); AA-04 and later await DHU and car checks |
 | P2 | M4.7 | [Casting, external playback and BluOS/Navidrome investigation](https://github.com/marcus-gt/maekster-android/issues/3); planned as the [casting track](#post-m4--casting-to-speakers-through-music-assistant) |
 | P2 | M4.4 | [Advanced shortcuts and automation](https://github.com/marcus-gt/maekster-android/issues/24) |
 | P2 | M4.11 | [F-Droid](https://github.com/marcus-gt/maekster-android/issues/25) and [Google Play](https://github.com/marcus-gt/maekster-android/issues/26) |

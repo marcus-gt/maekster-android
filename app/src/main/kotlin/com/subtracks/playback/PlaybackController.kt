@@ -25,6 +25,7 @@ import com.subtracks.data.repo.ShuffleState
 import com.subtracks.data.repo.SourceRepository
 import com.subtracks.log.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,6 +65,12 @@ data class QueueItem(
     val sourceId: Long? = null,
     val libraryId: String? = null,
     val artistId: String? = null,
+)
+
+internal data class PlaybackWindow(
+    val items: List<QueueItem>,
+    val startIndex: Int,
+    val startPositionMs: Long,
 )
 
 data class QueueContext(
@@ -336,35 +343,33 @@ class PlaybackController(
         scope.launch { startLock.withLock { leaveSpeaker(resumeOnPhone = false) } }
     }
 
+    /**
+     * Leaves the speaker and takes its queue onto the phone, at the same track and position. [resumeOnPhone] ("This
+     * phone") plays it there and releases the speaker's group; stopping casting leaves it paused and the group as is.
+     * When nothing in the speaker's queue is on the phone, the phone keeps its own queue.
+     */
     private suspend fun leaveSpeaker(resumeOnPhone: Boolean) {
         val speaker = target.value as? PlaybackTarget.Speaker ?: return
         val session = castSession ?: return
         val sourceId = sourceRepository.activeSourceIdOnce() ?: return
-        var resume = false
+        var imported = false
         try {
-            if (resumeOnPhone) {
-                session.handBackQueue(speaker.playerId, sourceId) { imported ->
-                    if (sourceRepository.activeSourceIdOnce() != sourceId) throw MusicAssistantException.Disconnected()
-                    if (imported.songIds.isNotEmpty()) {
-                        queueRepository.replaceWithSpeakerQueue(sourceId, imported.songIds, imported.cursor, imported.positionMs)
-                        resume = true
-                    }
-                    if (imported.skipped > 0) {
-                        showMessage(
-                            UiMessage(
-                                args = listOf(imported.skipped),
-                                pluralsId = R.plurals.cast_missing_on_phone,
-                                quantity = imported.skipped,
-                            ),
-                        )
-                    }
-                    applyTarget(PlaybackTarget.Phone, restorePhone = !resume)
+            session.handBackQueue(speaker.playerId, sourceId, releaseGroup = resumeOnPhone) { queue ->
+                if (sourceRepository.activeSourceIdOnce() != sourceId) throw MusicAssistantException.Disconnected()
+                if (queue.songIds.isNotEmpty()) {
+                    queueRepository.replaceWithSpeakerQueue(sourceId, queue.songIds, queue.cursor, queue.positionMs)
+                    imported = true
                 }
-            } else {
-                session.commandQueue(speaker.playerId) { queueId, _ ->
-                    pause(queueId)
-                    applyTarget(PlaybackTarget.Phone)
+                if (queue.skipped > 0) {
+                    showMessage(
+                        UiMessage(
+                            args = listOf(queue.skipped),
+                            pluralsId = R.plurals.cast_missing_on_phone,
+                            quantity = queue.skipped,
+                        ),
+                    )
                 }
+                applyTarget(PlaybackTarget.Phone, restorePhone = !imported)
             }
         } catch (_: MusicAssistantException) {
             showMessage(UiMessage(R.string.cast_transport_failed))
@@ -372,13 +377,13 @@ class PlaybackController(
         }
         if (casting) return
         castPreferences?.setMusicAssistantSpeaker(null)
-        if (resume) {
+        if (imported) {
             playbackCommandVersion++
             if (player == null) {
-                handBackPlaybackIntent = playbackCommandVersion
+                handBackPlaybackIntent = if (resumeOnPhone) playbackCommandVersion else null
                 connect()
             } else {
-                restoreLocked(autoplay = true)
+                restoreLocked(autoplay = resumeOnPhone)
             }
         }
     }
@@ -548,6 +553,7 @@ class PlaybackController(
 
     private var player: PlayerHandle? = null
     private var connecting = false
+    private var attachment = CompletableDeferred<Boolean>()
     private var pendingPlay: PendingPlay? = null
     private var handBackPlaybackIntent: Long? = null
     private var networkRetry: NetworkRetry? = null
@@ -595,7 +601,7 @@ class PlaybackController(
      * Only downloaded songs can play: offline mode is on, or there is no network (airplane mode, no signal), as
      * iOS treats it. Losing the network never changes the offline mode setting itself.
      */
-    private val offline: Boolean get() = sourceRepository.offline.value || !networkConnected
+    internal val offline: Boolean get() = sourceRepository.offline.value || !networkConnected
 
     /** Offline only because the network is gone: the user still wants streaming once it is back. */
     private val offlineByNetwork: Boolean get() = !sourceRepository.offline.value && !networkConnected
@@ -667,14 +673,92 @@ class PlaybackController(
     /** A player is connected and the saved queue restored. Unlike [ready], it turns false when the service stops. */
     private val connected = MutableStateFlow(false)
 
+    internal suspend fun sessionAlbum(
+        sourceId: Long,
+        albumId: String,
+        ordinal: Long,
+        publish: (PlaybackWindow) -> Unit,
+    ) = sessionPlay(listOf(queueRepository.albumEntry(sourceId, albumId)), ordinal, publish)
+
+    /**
+     * The session (Android Auto) twin of [play]: writes the same queue, then hands the window to [publish] for Media3 to
+     * apply instead of applying it here.
+     */
+    internal suspend fun sessionPlay(
+        entries: List<QueueEntry>,
+        startPosition: Long,
+        publish: (PlaybackWindow) -> Unit,
+        disableShuffle: Boolean = false,
+        sourceLabel: String? = null,
+    ) = withSessionPlayer(publish) { deliver ->
+        requireActiveSource(entries)
+        playbackCommandVersion++
+        unplayableRun = 0
+        startLocal(entries, startPosition, disableShuffle, sourceLabel = sourceLabel, publish = deliver)
+    }
+
+    /** The session twin of [shufflePlay]. */
+    internal suspend fun sessionShuffle(
+        entries: List<QueueEntry>,
+        publish: (PlaybackWindow) -> Unit,
+    ) = withSessionPlayer(publish) { deliver ->
+        requireActiveSource(entries)
+        startShuffledLocal(entries, origin = null, publish = deliver)
+    }
+
+    /** The session twin of [playMix]: [sourceLabel] is the stored label the phone's player would pass. */
+    internal suspend fun sessionMix(
+        sourceId: Long,
+        songIds: List<String>,
+        sourceLabel: String,
+        publish: (PlaybackWindow) -> Unit,
+    ) {
+        require(songIds.isNotEmpty())
+        sessionPlay(songIds.map { queueRepository.songEntry(sourceId, it) }, 0, publish, disableShuffle = true, sourceLabel = sourceLabel)
+    }
+
+    private suspend fun requireActiveSource(entries: List<QueueEntry>) {
+        val active = sourceRepository.activeSourceIdOnce()
+        require(entries.isNotEmpty() && entries.all { it.sourceId == active })
+    }
+
+    internal suspend fun sessionResume(publish: (PlaybackWindow) -> Unit) =
+        withSessionPlayer(publish) { deliver ->
+            check(player?.currentItem == null)
+            restoreLocked(autoplay = false, publish = deliver)
+        }
+
+    private suspend fun withSessionPlayer(
+        publish: (PlaybackWindow) -> Unit,
+        plan: suspend ((PlaybackWindow) -> Unit) -> Unit,
+    ) = startLock.withLock {
+        check(!casting && pendingPlay == null && pendingShuffle == null)
+        connect()
+        check(withTimeoutOrNull(RESUME_CONNECT_TIMEOUT_MS) { attachment.await() } == true)
+        val handle = checkNotNull(player)
+        check(!casting)
+        var delivered = false
+        plan { window ->
+            check(handle === player && !casting)
+            publish(window)
+            delivered = true
+        }
+        check(player === handle)
+        _ready.value = true
+        connected.value = true
+        check(delivered)
+    }
+
     fun connect() {
         if (player != null || connecting) return
         connecting = true
+        attachment = CompletableDeferred()
         connection.connect(
             onConnected = { handle ->
                 connecting = false
                 player = handle
                 handle.addListener(playerListener)
+                attachment.complete(true)
                 scope.launch {
                     val pending = pendingPlay
                     pendingPlay = null
@@ -690,14 +774,17 @@ class PlaybackController(
                         }
 
                         else -> {
-                            restore()
+                            restore(onConnect = true)
                         }
                     }
-                    _ready.value = true
-                    connected.value = true
+                    if (player === handle) {
+                        _ready.value = true
+                        connected.value = true
+                    }
                 }
             },
             onDisconnected = {
+                attachment.complete(false)
                 player = null
                 connected.value = false
                 connecting = false
@@ -897,7 +984,15 @@ class PlaybackController(
             }
             return@withLock
         }
-        if (!canStartLibraryEntry(entries.singleOrNull())) return@withLock
+        startShuffledLocal(entries, origin, publish = null)
+    }
+
+    private suspend fun startShuffledLocal(
+        entries: List<QueueEntry>,
+        origin: QueueEntry?,
+        publish: ((PlaybackWindow) -> Unit)?,
+    ) {
+        if (!canStartLibraryEntry(entries.singleOrNull())) return
         val entry = entries.first()
         windowJob?.cancel()
         windowStart = 0
@@ -912,7 +1007,7 @@ class PlaybackController(
         var snap = queueRepository.snapshot()
         if (snap.contextSize == 0L) {
             stopLocked()
-            return@withLock
+            return
         }
         val start = randomIndex(snap.contextSize, avoid)
         queueRepository.setShuffle(pinnedSeed(snap.contextSize, start))
@@ -921,7 +1016,7 @@ class PlaybackController(
         queueRepository.setCursor(0)
         snap = queueRepository.snapshot()
         this@PlaybackController.snapshot = snap
-        loadWindow(0, autoplay = true, playlistStart = entries.singleOrNull())
+        loadWindow(0, autoplay = publish == null, playlistStart = entries.singleOrNull(), publish = publish)
     }
 
     private fun randomIndex(
@@ -1859,7 +1954,18 @@ class PlaybackController(
             }
             return@withLock
         }
-        if (!canStartLibraryEntry(entries.singleOrNull())) return@withLock
+        startLocal(entries, startPosition, disableShuffle, origin, sourceLabel)
+    }
+
+    private suspend fun startLocal(
+        entries: List<QueueEntry>,
+        startPosition: Long,
+        disableShuffle: Boolean = false,
+        origin: QueueEntry? = null,
+        sourceLabel: String? = null,
+        publish: ((PlaybackWindow) -> Unit)? = null,
+    ) {
+        if (!canStartLibraryEntry(entries.singleOrNull())) return
         windowJob?.cancel()
         windowStart = 0
         windowEnd = -1
@@ -1875,7 +1981,7 @@ class PlaybackController(
         queueSourceId = entries.firstOrNull()?.sourceId
         if (snapshot.size == 0L) {
             stopLocked()
-            return@withLock
+            return
         }
         val start = startPosition.coerceIn(0, snapshot.contextSize - 1)
         val position =
@@ -1887,7 +1993,7 @@ class PlaybackController(
             }
         queueRepository.setCursor(position)
         this.snapshot = readSnapshot()
-        loadWindow(position, autoplay = true, playlistStart = entries.singleOrNull())
+        loadWindow(position, autoplay = publish == null, playlistStart = entries.singleOrNull(), publish = publish)
     }
 
     private suspend fun canStartLibraryEntry(entry: QueueEntry?): Boolean {
@@ -1895,14 +2001,18 @@ class PlaybackController(
         return sourceRepository.activeSourceIdOnce() == entry.sourceId && queueRepository.hasLibrarySongs(entry)
     }
 
-    private suspend fun restore() =
+    private suspend fun restore(onConnect: Boolean = false) =
         startLock.withLock {
+            if (onConnect && connected.value) return@withLock
             val autoplay = handBackPlaybackIntent == playbackCommandVersion
             handBackPlaybackIntent = null
             restoreLocked(autoplay)
         }
 
-    private suspend fun restoreLocked(autoplay: Boolean) {
+    private suspend fun restoreLocked(
+        autoplay: Boolean,
+        publish: ((PlaybackWindow) -> Unit)? = null,
+    ) {
         if (casting) return
         autoplayPreference?.first()?.let { autoplayEnabled = it }
         windowJob?.cancel()
@@ -1973,7 +2083,7 @@ class PlaybackController(
                 ?.id
                 ?.let { keptStream = start to it }
         }
-        loadWindow(start, autoplay = autoplay, startPositionMs = savedPositionMs)
+        loadWindow(start, autoplay = autoplay, startPositionMs = savedPositionMs, publish = publish)
         if (!refillActive) {
             truncateAutoplayLocked()
             refresh()
@@ -2027,6 +2137,7 @@ class PlaybackController(
         autoplay: Boolean,
         startPositionMs: Long = 0,
         playlistStart: QueueEntry? = null,
+        publish: ((PlaybackWindow) -> Unit)? = null,
         autoplayAllowed: () -> Boolean = { true },
     ) {
         networkRetry = null
@@ -2060,9 +2171,17 @@ class PlaybackController(
         windowEnd = window.last().position
         lastPosition = actual
         if (actual != requested) queueRepository.setCursor(actual)
+        val plan = PlaybackWindow(window.map { it.playerItem(snapshot) }, startIndex, startPositionMs)
         updating = true
-        player.setWindow(window.map { it.playerItem(snapshot) }, startIndex, startPositionMs)
-        updating = false
+        try {
+            if (publish == null) {
+                player.setWindow(plan.items, plan.startIndex, plan.startPositionMs)
+            } else {
+                publish(plan)
+            }
+        } finally {
+            updating = false
+        }
         if (autoplay && autoplayAllowed()) {
             player.prepare()
             player.play()

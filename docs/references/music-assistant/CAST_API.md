@@ -193,6 +193,14 @@ own empty queue (live), because a member's state lags the leader's by a moment.
   else (`"xdynamic-Source6"`, `current_media.title: "Platespiller"`) means the
   speaker is on another input — the turntable, TV, BluOS app. Show that as "not casting";
   don't render MA's queue as if it were playing.
+  - Switching a speaker to an input while MA is playing shows up in `player_updated` within
+  10 s. On a TV input a speaker reads `playback_state: "playing"`,
+  `active_source: "xdynamic-Source1"`, `current_media.title: "TV"`: "playing" is the TV.
+  Its queue goes `active: false`, `state: "idle"` and keeps the old items.
+  - `player_queues/pause` on a speaker that is on an input never touches the input. It may
+  answer `null` or an error. Show neither: treat the speaker as not casting and redraw from
+  `player_updated`. Don't send it at all when leaving such a speaker ("This phone", stop
+  casting): the error would cancel the switch.
 
 ### Playing [queues.control] (live; `ma-cast play`)
 

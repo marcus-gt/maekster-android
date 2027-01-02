@@ -2,6 +2,7 @@ package com.subtracks.di
 
 import android.content.Context
 import android.os.Environment
+import coil3.SingletonImageLoader
 import com.subtracks.LauncherShortcutRunner
 import com.subtracks.R
 import com.subtracks.UiMessage
@@ -73,11 +74,13 @@ import com.subtracks.data.source.StarType
 import com.subtracks.data.sync.AutoSync
 import com.subtracks.data.sync.SyncManager
 import com.subtracks.data.sync.SyncNotifier
+import com.subtracks.data.sync.castPlayRecorder
 import com.subtracks.data.wrapped.DeviceWrappedHistory
 import com.subtracks.data.wrapped.ListenBrainzHistoryStore
 import com.subtracks.data.wrapped.WrappedHistory
 import com.subtracks.data.wrapped.WrappedListenMatcher
 import com.subtracks.log.Log
+import com.subtracks.playback.AutoArtwork
 import com.subtracks.playback.InstantMixPlayer
 import com.subtracks.playback.MediaSessionConnection
 import com.subtracks.playback.MoodRadioPlayer
@@ -207,12 +210,13 @@ fun appModule(
             preferences = get(),
             networkMode = networkMode(context.applicationContext),
             hasSource = { get<SourceRepository>().activeSourceIdOnce() != null },
-            requestSync = { get<SyncManager>().requestSync(silent = true) },
+            requestSync = { get<SyncManager>().requestAutoSync() },
             scope = get(),
         )
     }
     single { QueueRepository(get()) }
     single { ArtworkStore(downloadsRoot(context)) }
+    single { AutoArtwork(context.applicationContext, get(), get(), { SingletonImageLoader.get(context.applicationContext) }) }
     single<ArtworkFetcher> { OkHttpArtworkFetcher(get()) }
     single<DownloadEngine> { SystemDownloadEngine(context.applicationContext) }
     single {
@@ -534,6 +538,15 @@ fun appModule(
     }
     single { SmartShuffle(get<SubtracksDatabase>().mixDao()) }
     single { QueueBuilder(get<SubtracksDatabase>().mixDao()) }
+    // What the Android Auto Home offers and starts (AA-03): the phone's own players.
+    single {
+        com.subtracks.playback.AutoMixes(
+            smartShuffle = get(),
+            instantMix = get(),
+            moodRadio = get(),
+            moodsConfigured = { id -> get<AudioMuseConfiguration>().observe(id).map { it.available } },
+        )
+    }
     // One limiter for every MusicBrainz feature: together they stay at MusicBrainz' one request per second.
     single { MusicBrainzRateLimiter() }
     single<MusicBrainz> { OkHttpMusicBrainz(get()) }
@@ -711,7 +724,7 @@ fun appModule(
                     get<SourceRepository>().coverArtForSource(sourceId, coverArt)
                 },
             access = get(),
-            savePlay = { event -> history.insert(event.copy(genre = history.firstGenre(event.sourceId, event.songId))) },
+            savePlay = castPlayRecorder(history, get<SyncManager>()),
         )
     }
     viewModel { MusicAssistantSettingsViewModel(get()) }

@@ -1,5 +1,6 @@
 package com.subtracks.playback
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -16,6 +17,7 @@ import coil3.toBitmap
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import com.subtracks.BuildConfig
 import com.subtracks.data.repo.SourceRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,22 +27,58 @@ import kotlinx.coroutines.launch
 
 private const val ARTWORK_SIZE = 512
 
+/**
+ * The playing track's artwork URI. With a source it is the car's `content://` artwork URI ([AutoArtUris.cover], served
+ * by [AutoArtProvider]): Android Auto only loads `content://` or `android.resource://` artwork for the playing item, and
+ * its small media card (beside the map) shows nothing otherwise. The session's [CoverArtBitmapLoader] reads both forms.
+ */
 object CoverArtArtwork {
     const val SCHEME = "subtracks-cover"
+
+    /** The same authority as [AutoArtUris.authority]; the manifest declares `${applicationId}.autoart`. */
+    private const val PROVIDER_AUTHORITY = "${BuildConfig.APPLICATION_ID}.autoart"
 
     fun uri(
         coverArtId: String,
         sourceId: Long? = null,
     ): Uri =
-        Uri
-            .Builder()
-            .scheme(SCHEME)
-            .authority("cover")
-            .appendPath(coverArtId)
-            .apply { sourceId?.let { appendQueryParameter("source", it.toString()) } }
-            .build()
+        if (sourceId != null) {
+            Uri
+                .Builder()
+                .scheme(ContentResolver.SCHEME_CONTENT)
+                .authority(PROVIDER_AUTHORITY)
+                .appendPath(AutoArtUris.COVER)
+                .appendPath(sourceId.toString())
+                .appendPath(coverArtId)
+                .build()
+        } else {
+            Uri
+                .Builder()
+                .scheme(SCHEME)
+                .authority("cover")
+                .appendPath(coverArtId)
+                .build()
+        }
 
-    fun coverArtId(uri: Uri): String? = if (uri.scheme == SCHEME) uri.lastPathSegment?.takeIf { it.isNotEmpty() } else null
+    fun coverArtId(uri: Uri): String? =
+        when {
+            uri.scheme == SCHEME -> uri.lastPathSegment?.takeIf { it.isNotEmpty() }
+            isProviderCover(uri) -> uri.pathSegments[2].takeIf { it.isNotEmpty() }
+            else -> null
+        }
+
+    fun sourceId(uri: Uri): Long? =
+        when {
+            uri.scheme == SCHEME -> uri.getQueryParameter("source")?.toLongOrNull()
+            isProviderCover(uri) -> uri.pathSegments[1].toLongOrNull()
+            else -> null
+        }
+
+    private fun isProviderCover(uri: Uri): Boolean =
+        uri.scheme == ContentResolver.SCHEME_CONTENT &&
+            uri.authority == PROVIDER_AUTHORITY &&
+            uri.pathSegments.size == 3 &&
+            uri.pathSegments[0] == AutoArtUris.COVER
 }
 
 @OptIn(UnstableApi::class)
@@ -61,7 +99,7 @@ class CoverArtBitmapLoader(
         val coverArtId =
             CoverArtArtwork.coverArtId(uri)
                 ?: return Futures.immediateFailedFuture(IllegalArgumentException("Unsupported artwork URI: $uri"))
-        val source = uri.getQueryParameter("source")?.toLongOrNull()
+        val source = CoverArtArtwork.sourceId(uri)
         val ref =
             (
                 if (source == null) {

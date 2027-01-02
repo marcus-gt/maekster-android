@@ -101,19 +101,20 @@ internal fun albumsPageQuery(
     descending: Boolean,
     downloaded: Boolean,
     sortNameMode: SortNameMode = SortNameMode.SortName,
+    window: IntRange? = null,
 ): RoomRawQuery =
     rawQuery(
         sql = "SELECT * ${if (downloaded) ALBUMS_FILTER_DOWNLOADED else ALBUMS_FILTER} ORDER BY ${albumOrder(
             sort,
             descending,
             sortNameMode,
-        )}",
+        )}${window.limitClause()}",
         bindings =
             mapOf(
                 "sourceId" to sourceId,
                 "starredFilter" to starredFilter,
                 "search" to search,
-            ),
+            ) + window.limitBindings(),
     )
 
 internal fun artistsPageQuery(
@@ -124,18 +125,19 @@ internal fun artistsPageQuery(
     descending: Boolean,
     downloaded: Boolean,
     sortNameMode: SortNameMode = SortNameMode.SortName,
+    window: IntRange? = null,
 ): RoomRawQuery =
     rawQuery(
         sql =
             "SELECT ${if (downloaded) ARTIST_COLUMNS_DOWNLOADED else ARTIST_COLUMNS} " +
                 "${if (downloaded) ARTISTS_FILTER_DOWNLOADED else ARTISTS_FILTER} " +
-                "ORDER BY ${artistOrder(sort, descending, sortNameMode)}",
+                "ORDER BY ${artistOrder(sort, descending, sortNameMode)}${window.limitClause()}",
         bindings =
             mapOf(
                 "sourceId" to sourceId,
                 "starredFilter" to starredFilter,
                 "search" to search,
-            ),
+            ) + window.limitBindings(),
     )
 
 internal fun playlistsPageQuery(
@@ -144,18 +146,41 @@ internal fun playlistsPageQuery(
     sort: PlaylistSort,
     descending: Boolean,
     downloaded: Boolean,
+    window: IntRange? = null,
 ): RoomRawQuery =
     rawQuery(
         sql =
             "SELECT ${if (downloaded) PLAYLISTS_COLUMNS_DOWNLOADED else "*"} " +
                 "${if (downloaded) PLAYLISTS_FILTER_DOWNLOADED else PLAYLISTS_FILTER} " +
-                "ORDER BY ${playlistOrder(sort, descending)}",
+                "ORDER BY ${playlistOrder(sort, descending)}${window.limitClause()}",
         bindings =
             mapOf(
                 "sourceId" to sourceId,
                 "search" to search,
-            ),
+            ) + window.limitBindings(),
     )
+
+/** How many rows the unfiltered (or downloaded) Albums or Artists list has, for the car's A-Z choice (AA-04). */
+internal fun libraryCountQuery(
+    sourceId: Long,
+    artists: Boolean,
+    downloaded: Boolean,
+): RoomRawQuery {
+    val filter =
+        when {
+            artists && downloaded -> ARTISTS_FILTER_DOWNLOADED
+            artists -> ARTISTS_FILTER
+            downloaded -> ALBUMS_FILTER_DOWNLOADED
+            else -> ALBUMS_FILTER
+        }
+    return rawQuery("SELECT COUNT(*) $filter", mapOf("sourceId" to sourceId, "starredFilter" to 0, "search" to ""))
+}
+
+// A window of rows by position, for callers that cannot page (Android Auto, AA-04). Null keeps the whole list.
+private fun IntRange?.limitClause(): String = if (this == null) "" else " LIMIT :windowLimit OFFSET :windowOffset"
+
+private fun IntRange?.limitBindings(): Map<String, Any?> =
+    if (this == null) emptyMap() else mapOf("windowLimit" to (last - first + 1).coerceAtLeast(0), "windowOffset" to first)
 
 const val REDISCOVER_LIMIT = 12
 const val HEAVY_ROTATION_LIMIT = 12

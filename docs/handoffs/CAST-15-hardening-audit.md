@@ -45,3 +45,66 @@ No Music Assistant server changes are required for this smoke check. After the o
 - Owner recording showed artwork briefly losing its image and colors while Play on collapsed and expanded around an MA reconnect. Now Playing retains the last track and position during short cast queue gaps, and Play on keeps the previous speaker rows through a short reconnect. Speaker actions use the current connection state. Stop casting sits in the sheet header so selecting an output does not insert a new row. Virtual-time tests cover the brief and persistent states. Focused tests, both APK builds, ktlint, Android lint and `git diff --check` passed. A full-suite attempt crashed in native SQLite while reading Wrapped history. The full suite then passed with two Gradle workers. The verified nightly installed over USB on the Pixel 9. Live visual verification is pending.
 - Pre-PR checks passed on 21 Dec 2026. Recompiled the unit tests with Kotlin incremental compilation disabled, forced a full JVM test run, and verified both APK builds, ktlint, Android lint and `git diff --check`. GitHub `main` matches the casting branch base. The owner approved publishing `feature/casting` as a draft PR against `main`. The live BluOS checklist remains open in #120.
 - Draft PR #122 opened. Its first CI run failed in the hidden-download count and offline end-of-window playback tests. Removed downloader reconciliation from the library-visibility fixture and synchronized fake playback events with the controller. Both affected tests, the full JVM suite and ktlint passed locally. The owner approved publishing the test-fixture follow-up to PR #122.
+
+## Fix: false "Can't reach Music Assistant" while casting (branch `fix/cast-foreground-reconnect`, 31 Dec 2026)
+
+**Status: IN PROGRESS. Code and tests are done; the owner's phone check is still open. Not committed.**
+
+Owner report: cast to a BluOS speaker, switched it to its TV input, and left the app in the background. On reopening, Now Playing was empty and said "Can't reach Music Assistant" although the server was up. The server log showed a burst of logins seconds apart earlier, and no login at all while the error was on screen.
+
+- **Foreground check (`CastSession`).** `setForeground(true)` now wakes the connection.
+  - Connected: it sends MA's `info` command (new `MusicAssistantApi.ping()`) with a 3 s timeout, and reconnects at once if there's no answer. An error reply still counts as an answer.
+  - In backoff: it retries now and resets the backoff.
+  - If the last network report was false, it tries once anyway. A socket opened that way closes only on a *new* loss report.
+  - Offline mode, NeedsToken and the probe's exclusive access are unchanged: those paths never enter `maintainConnection`.
+- **Network reports.** The network flow no longer restarts the connection through `collectLatest`.
+  - true → true while Connected runs the same check, so a healthy socket survives. Wakes are conflated, so a burst of `onCapabilitiesChanged` reports gives one check, not a login per report. This is the likely cause of the login burst; inferred, not reproduced.
+  - true → true during a backoff retries now. true → false still disconnects.
+  - `networkAvailable()` keeps its re-notify behaviour.
+- **`onBlockedStatusChanged` → `push()`** (API 29+). While the app's network is blocked, Android's `getActiveNetwork()` returns null, so `hasNetwork()` reports false. The docs signal an unblock only through `onBlockedStatusChanged`. So without this override the flow could stay false after the app is opened. This comes from the reference docs; it hasn't been reproduced on a device.
+- **Grace period.** After a drop, a network loss or reopening the app, the state stays Connecting while it retries. It turns Unreachable only after 5 s without a connection, then stays Unreachable through later retries. 5 s is below `CAST_CONNECT_TIMEOUT_MS` (10 s).
+- **Input in use.** New `speakerOnInput()` and `inputLabel` in `CastPlayback.kt`; `SpeakerPicker.speakerStatus()` uses the same label.
+  - When connected and the target is on another input, Now Playing's status reads "TV in use", not "Playing on …".
+  - A follower whose input is its leader is not "on an input", unless that leader is; then it shows the leader's input.
+  - `castingQueue()`, the controls hidden on another input, and the 500 ms debounces are untouched.
+- **Docs.** `CAST_API.md` gains two notes next to `active_source`: switching to an input shows up within 10 s and leaves the queue idle, and a pause on a speaker that is on an input should be treated as not casting.
+- **Tests changed on purpose:**
+  - `dropRetriesWithBackoffAndResnapshotsPlayersAndLeaderQueue` now expects Connecting during the grace period.
+  - `networkLossAndSameAvailabilityRouteChangeRestartTheConnection` is renamed `networkLossDisconnectsAndASameAvailabilityReportChecksTheSocketInsteadOfReplacingIt`. It now expects one `info` check and no reconnect.
+  - `thePickerKeepsItsSpeakersThroughABriefReconnect` now triggers its reconnect with a socket that stops answering. A true → true report no longer reconnects.
+- **New tests:**
+  - `CastSessionTest`: foreground with a healthy socket, with a dead socket, during a 30 s backoff, and with the network report stuck at false; a same-availability report on a dead socket; a network report during a backoff; short and long drops.
+  - `NowPlayingRouteTest`: a speaker on its TV input, and a follower of a playing leader.
+  - The new and updated tests were run against `origin/main` in a throwaway worktree, with only `ping()` added so they compile. 11 of 12 failed there, as expected. `aNetworkReportDuringABackoffRetriesAtOnce` passed, because the old restart-on-every-report also retried at once; it guards that behaviour through the rewrite.
+- Out of scope, unchanged: the server refusing a seek right after `playMedia` in `transferFromPhone()`, and asking before taking over from the TV.
+- No server contact. No new dependencies; build files unchanged.
+- **Verified locally** (wrapper with Android Studio's JBR):
+  - `:app:ktlintFormat` passed.
+  - `:app:assembleDebug :app:testDebugUnitTest :app:ktlintCheck :app:lintDebug -Pkotlin.incremental=false` passed: 2,381 tests, 0 failures, errors or skips.
+  - `git diff --check` passed.
+- **Not verified:** any device, emulator or real BluOS check; the blocked-network path on a real phone.
+
+**Owner phone check, 1 Jan 2027 (nightly from this branch):** after casting and watching TV for a while, Now Playing said "TV in use" with no connection error, so the reconnect part held. But Now Playing was blank (no track, 0:00), and Play resumed the old queue on the speakers. The owner still counted this as the issue persisting.
+
+**Follow-up: show the paused track while the speaker is on its input.** MA keeps the queue idle with its items, and Play (`player_queues/play_pause`) resumes it, so a blank screen hid what Play would bring back.
+- `castPlaybackState()` falls back to the target's own queue when `speakerOnInput()` finds it on an input. It shows the current track with `isPlaying` always false.
+- `castingQueue()` is unchanged, so the media session still hides its controls and nothing automatic pauses a speaker on an input (`isPlaying` stays false). Only the user's own tap sends play.
+- New test `NowPlayingRouteTest.aSpeakerSwitchedToItsTvInputStillShowsThePausedTrackAndPlayResumesIt`, with `FakeMusicAssistantApi.switchToInput()`.
+
+**Owner phone check 2, 1 Jan 2027:** the paused track showed as described. But "This phone" and stop casting both failed with "Music Assistant couldn't control the speaker" while the speaker was on its TV input.
+
+**Follow-up 2: leave a speaker on its input alone when leaving it.** Both paths sent `player_queues/pause` first, which MA may refuse for a speaker on an input (`CAST_API.md`); the error cancelled the switch.
+- `CastSession.handBackQueue()` skips the pause and the ungrouping when the queue's leader is on an input. It still reads the queue, so the phone takes over the track as in any hand-back.
+- Stop casting gets the same skip (see follow-up 3 for how it now shares `handBackQueue()`).
+- `FakeMusicAssistantApi.pause()` now refuses a speaker on an input, as MA may.
+- New test in `PlaybackControllerTest`: `handingBackFromASpeakerOnItsTvInputTakesTheQueueWithoutTouchingTheSpeakers` (grouped).
+- Inferred, not reproduced against the real server: the stop path sent nothing but that pause, and the error is documented for inputs.
+
+**Owner phone check 3, 1 Jan 2027:** both work on the TV input. But stop casting switched the phone back to the last song played there before casting; the owner wants it to keep MA's queue.
+
+**Follow-up 3: stop casting takes MA's queue, paused.** This replaces the CAST-08 decision that stop casting retains the phone's saved queue.
+- `PlaybackController.leaveSpeaker()` now always goes through `CastSession.handBackQueue()`. "This phone" plays the imported queue and releases the group (`releaseGroup = true`). Stop casting loads it paused at the same track and position and leaves the group as it is. When nothing can be imported, the phone keeps its own queue, as before.
+- `leaveQueue()` from follow-up 2 is gone.
+- Tests changed on purpose: `stoppingCastingPausesTheSpeakerWithoutReplacingOrPlayingThePhoneQueue` is now `stoppingCastingPausesTheSpeakerAndTakesItsQueueToThePhoneWithoutPlayingOrUngrouping` (grouped speaker), and `stoppingCastingFromASpeakerOnItsTvInputLeavesTheSpeakerAloneAndTakesItsQueuePaused` also expects the speaker's track.
+
+**Owner phone check (open):** cast an album, switch the speaker to its TV input, leave maekster in the background for 5+ minutes, then open it. Expected: "TV in use", the album's current track shown paused, no connection error, and Play resumes that track on the speaker.

@@ -262,6 +262,15 @@ internal const val ALBUM_PLAY_DATA_SQL =
         "OR played IS NOT (SELECT MAX(s.played) FROM songs s " +
         "WHERE s.sourceId = library_albums.sourceId AND s.albumId = library_albums.id))"
 
+/** [ALBUM_PLAY_DATA_SQL] for some albums only, so a recent-plays refresh derives exactly what a full recompute would. */
+internal const val ALBUM_PLAY_DATA_FOR_ALBUMS_SQL =
+    "UPDATE library_albums SET " +
+        "playCount = COALESCE((SELECT SUM(s.playCount) FROM songs s " +
+        "WHERE s.sourceId = library_albums.sourceId AND s.albumId = library_albums.id), 0), " +
+        "played = (SELECT MAX(s.played) FROM songs s " +
+        "WHERE s.sourceId = library_albums.sourceId AND s.albumId = library_albums.id) " +
+        "WHERE sourceId = :sourceId AND id IN (:albumIds)"
+
 internal val ARTIST_AGGREGATES_SQL =
     "WITH credited AS (SELECT DISTINCT * FROM ($CREDITED_SONG_ROWS)), " +
         "credited_albums AS ($CREDITED_ALBUM_ROWS), " +
@@ -302,6 +311,11 @@ data class LibraryCounts(
     val songs: Long = 0,
     val playlists: Long = 0,
     val hiddenDownloads: Long = 0,
+)
+
+data class AlbumPlayed(
+    val id: String,
+    val played: Long?,
 )
 
 @Dao
@@ -388,6 +402,46 @@ interface LibraryDao {
         """,
     )
     suspend fun populateArtistLibraries(sourceId: Long)
+
+    // Visible albums only: one in a library that is turned off isn't on Home, and the next full sync covers it.
+    @Query("SELECT id, played FROM albums WHERE sourceId = :sourceId AND id IN (:albumIds)")
+    suspend fun albumPlayed(
+        sourceId: Long,
+        albumIds: List<String>,
+    ): List<AlbumPlayed>
+
+    /** Takes the server's play data for one song without moving `played` or `playCount` backwards. */
+    @Query(
+        "UPDATE library_songs SET played = MAX(COALESCE(played, :played), :played), playCount = MAX(playCount, :playCount) " +
+            "WHERE sourceId = :sourceId AND id = :songId",
+    )
+    suspend fun raiseSongPlay(
+        sourceId: Long,
+        songId: String,
+        played: Long,
+        playCount: Long,
+    )
+
+    @Query(ALBUM_PLAY_DATA_FOR_ALBUMS_SQL)
+    suspend fun recomputeAlbumPlayData(
+        sourceId: Long,
+        albumIds: List<String>,
+    )
+
+    /**
+     * Applies the server's play data for [songs] (the songs of [albumIds]) and derives those albums' and every artist's
+     * play data from them, as [recomputeVisibleAggregates] would. Only play columns change; nothing is added or pruned.
+     */
+    @Transaction
+    suspend fun applyServerPlays(
+        sourceId: Long,
+        albumIds: List<String>,
+        songs: List<Song>,
+    ) {
+        songs.forEach { song -> song.played?.let { raiseSongPlay(sourceId, song.id, it, song.playCount) } }
+        recomputeAlbumPlayData(sourceId, albumIds)
+        recomputeArtistAggregates(sourceId)
+    }
 
     @Transaction
     suspend fun recomputeVisibleAggregates(sourceId: Long) {
@@ -906,6 +960,22 @@ interface LibraryDao {
 
     @RawQuery(observedEntities = [Playlist::class, PlaylistUsage::class])
     fun playlistsPaging(query: RoomRawQuery): PagingSource<Int, Playlist>
+
+    // One-shot reads of a windowed list query, for Android Auto, whose browse lists cannot page (AA-04).
+    @RawQuery
+    suspend fun albumsWindow(query: RoomRawQuery): List<Album>
+
+    @RawQuery
+    suspend fun artistsWindow(query: RoomRawQuery): List<Artist>
+
+    @RawQuery
+    suspend fun playlistsWindow(query: RoomRawQuery): List<Playlist>
+
+    @RawQuery
+    suspend fun letterBucketsOnce(query: RoomRawQuery): List<LetterBucket>
+
+    @RawQuery
+    suspend fun countOnce(query: RoomRawQuery): Long
 
     @RawQuery(observedEntities = [VisibleSong::class, VisibleAlbum::class, SongSearch::class])
     fun songsPaging(query: RoomRawQuery): PagingSource<Int, AlbumSongItem>

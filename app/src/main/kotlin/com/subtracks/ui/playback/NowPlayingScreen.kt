@@ -100,6 +100,8 @@ import com.subtracks.playback.PlaybackState
 import com.subtracks.playback.PlaybackTarget
 import com.subtracks.playback.QueueItem
 import com.subtracks.playback.RepeatMode
+import com.subtracks.playback.inputLabel
+import com.subtracks.playback.speakerOnInput
 import com.subtracks.ui.components.ArtistChooserSheet
 import com.subtracks.ui.components.ContextMenuHost
 import com.subtracks.ui.components.CoverArt
@@ -373,12 +375,20 @@ fun NowPlayingRoute(
                 }
 
                 CastConnectionState.Connected -> {
-                    if (connection == CastConnectionState.Connected && speaker != null &&
-                        playerSnapshot[speaker.playerId]?.available != true
-                    ) {
-                        stringResource(R.string.cast_selected_speaker_unavailable)
-                    } else {
-                        null
+                    when {
+                        connection != CastConnectionState.Connected || speaker == null -> {
+                            null
+                        }
+
+                        playerSnapshot[speaker.playerId]?.available != true -> {
+                            stringResource(R.string.cast_selected_speaker_unavailable)
+                        }
+
+                        else -> {
+                            playerSnapshot
+                                .speakerOnInput(speaker.playerId)
+                                ?.let { stringResource(R.string.cast_speaker_input_in_use, it.inputLabel) }
+                        }
                     }
                 }
 

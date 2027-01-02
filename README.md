@@ -42,6 +42,15 @@ See [signing/README.md](signing/README.md) for the fingerprints and the commands
 - **Multiple Servers:** Connect several servers and switch between them quickly.
 - **Stream Quality:** Bitrate and format settings for Wi-Fi and mobile, with automatic switching.
 - **System Controls:** Media notification and headset/Bluetooth controls.
+- **Android Auto:** Home (pins, recently added and played, radio) and Library (playlists, albums and artists A-Z, the
+  playing album and artist) in the car, with a favourite heart and Instant Mix on Now Playing.
+
+### Android Auto with a GitHub or F-Droid build
+
+Android Auto only lists media apps installed from Google Play until you allow others. On the phone, open Android Auto's
+settings, tap **Version** about ten times to unlock developer settings, then in the menu (⋮) open **Developer settings**
+and turn on **Unknown sources**. maekster then appears in the car's app list. No Google Play Services are needed beyond
+the Android Auto app itself.
 
 ## Building
 

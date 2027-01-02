@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.annotation.VisibleForTesting
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -23,8 +24,9 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
@@ -43,14 +45,18 @@ import com.subtracks.data.repo.LibraryRepository
 import com.subtracks.data.repo.SourceRepository
 import com.subtracks.data.source.StarType
 import com.subtracks.log.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -60,8 +66,8 @@ import org.koin.core.context.GlobalContext
 import java.io.File
 
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
     private var localPlayer: Player? = null
     private var remotePlayer: MusicAssistantPlayer? = null
     private var targetJob: Job? = null
@@ -82,21 +88,40 @@ class PlaybackService : MediaSessionService() {
     private val gainProcessor: ReplayGainProcessor = ReplayGainProcessor { replayGain.applyItem(it) }
     private val replayGain: ReplayGainController = ReplayGainController { gainProcessor.setLinearGain(it) }
 
-    private val starCallback =
-        object : MediaSession.Callback {
+    private var homeChangesJob: Job? = null
+
+    private fun libraryCallback(router: AutoPlayRouter): MediaLibrarySession.Callback {
+        return object : AutoLibraryCallback(this, scope, router) {
             override fun onConnect(
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo,
             ): MediaSession.ConnectionResult {
                 val base = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
-                return MediaSession.ConnectionResult
-                    .AcceptedResultBuilder(session, controller)
-                    .setAvailableSessionCommands(
-                        base.availableSessionCommands
-                            .buildUpon()
-                            .add(STAR_COMMAND)
-                            .build(),
-                    ).build()
+                val result =
+                    MediaSession.ConnectionResult
+                        .AcceptedResultBuilder(session, controller)
+                        .setAvailableSessionCommands(
+                            base.availableSessionCommands
+                                .buildUpon()
+                                .add(STAR_COMMAND)
+                                .add(MIX_COMMAND)
+                                .build(),
+                        )
+                return result.build()
+            }
+
+            override fun onPostConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+            ) {
+                if (isCar(session, controller)) publishButtons()
+            }
+
+            override fun onDisconnected(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+            ) {
+                if (isCar(session, controller)) publishButtons(leaving = controller)
             }
 
             override fun onCustomCommand(
@@ -105,13 +130,31 @@ class PlaybackService : MediaSessionService() {
                 customCommand: SessionCommand,
                 args: Bundle,
             ): ListenableFuture<SessionResult> {
-                if (customCommand.customAction != STAR_COMMAND.customAction) {
-                    return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+                when (customCommand.customAction) {
+                    STAR_COMMAND.customAction -> {
+                        toggleStar()
+                    }
+
+                    MIX_COMMAND.customAction -> {
+                        scope.launch {
+                            try {
+                                router.mixFromPlaying()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                session.sendError(controller, driverError(this@PlaybackService, error))
+                            }
+                        }
+                    }
+
+                    else -> {
+                        return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+                    }
                 }
-                toggleStar()
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
         }
+    }
 
     @OptIn(UnstableApi::class, ExperimentalApi::class)
     override fun onCreate() {
@@ -190,9 +233,19 @@ class PlaybackService : MediaSessionService() {
                 SingletonImageLoader.get(this),
             )
         artworkLoader = loader
+        val router =
+            AutoPlayRouter(
+                koin.get(),
+                koin.get(),
+                koin.get(),
+                koin.get(),
+                koin.get(),
+                koin.get(),
+                sortNameMode = koin.get<UserPreferences>().sortNameMode(),
+            )
         session =
-            MediaSession
-                .Builder(this, player)
+            MediaLibrarySession
+                .Builder(this, player, libraryCallback(router))
                 .setSessionActivity(
                     PendingIntent.getActivity(
                         this,
@@ -202,9 +255,14 @@ class PlaybackService : MediaSessionService() {
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                     ),
                 ).setBitmapLoader(loader)
-                .setCallback(starCallback)
                 .build()
                 .also(::addSession)
+        // Tell a connected car to reload Home, debounced so the grid doesn't reorder under the driver's finger.
+        homeChangesJob =
+            scope.launch {
+                launch { notifyHomeChanges(router) }
+                notifyLibraryChanges(router)
+            }
 
         val target = koin.get<PlaybackController>().target
         val cast = koin.get<CastSession>()
@@ -251,7 +309,35 @@ class PlaybackService : MediaSessionService() {
             }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
+
+    @kotlin.OptIn(FlowPreview::class)
+    private suspend fun notifyHomeChanges(router: AutoPlayRouter) {
+        router
+            .homeChanges()
+            .drop(1)
+            .debounce(HOME_CHANGE_DEBOUNCE_MS)
+            .collect { session?.notifyChildrenChanged(AutoPlayRouter.HOME, 0, null) }
+    }
+
+    @kotlin.OptIn(FlowPreview::class)
+    private suspend fun notifyLibraryChanges(router: AutoPlayRouter) {
+        router
+            .libraryChanges()
+            .drop(1)
+            .debounce(HOME_CHANGE_DEBOUNCE_MS)
+            .collect {
+                val session = session ?: return@collect
+                for (node in listOf(
+                    AutoPlayRouter.LIBRARY,
+                    AutoPlayRouter.LIB_PLAYLISTS,
+                    AutoPlayRouter.LIB_ALBUMS,
+                    AutoPlayRouter.LIB_ARTISTS,
+                )) {
+                    session.notifyChildrenChanged(node, 0, null)
+                }
+            }
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         if (session == null || taskRemovalJob?.isActive == true) return
@@ -299,12 +385,12 @@ class PlaybackService : MediaSessionService() {
         currentSongId = null
         starSourceId = castSourceId
         starred = false
-        session?.setMediaButtonPreferences(emptyList())
+        publishButtons()
         val library = library ?: return
         if (songId == null) return
         if (castSourceId == null) {
             currentSongId = songId
-            session?.setMediaButtonPreferences(listOf(starButton(false)))
+            publishButtons()
         }
         starJob =
             scope.launch {
@@ -312,12 +398,34 @@ class PlaybackService : MediaSessionService() {
                 library.song(sourceId, songId).collect { song ->
                     currentSongId = songId.takeIf { castSourceId == null || song != null }
                     starred = song?.starred != null
-                    session?.setMediaButtonPreferences(
-                        if (currentSongId == null) emptyList() else listOf(starButton(starred)),
-                    )
+                    publishButtons()
                 }
             }
     }
+
+    /**
+     * The heart while a library song plays, plus Instant Mix while a car is connected (AA-05). Android Auto reads the
+     * platform session's custom actions, which Media3 builds from the session-wide list (the same one the notification
+     * uses), so per-controller buttons never reach it. Outside the car the phone keeps the heart alone.
+     */
+    private fun publishButtons(leaving: MediaSession.ControllerInfo? = null) {
+        val session = session ?: return
+        val car = session.connectedControllers.any { it != leaving && isCar(session, it) }
+        session.setMediaButtonPreferences(buttons(car))
+    }
+
+    private fun buttons(car: Boolean): List<CommandButton> {
+        if (currentSongId == null) return emptyList()
+        val heart = starButton(starred)
+        return if (car) listOf(heart, instantMixButton(getString(R.string.instant_mix_title))) else listOf(heart)
+    }
+
+    private fun isCar(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+    ): Boolean =
+        carControllerForTest?.invoke(controller)
+            ?: (session.isAutoCompanionController(controller) || session.isAutomotiveController(controller))
 
     private fun toggleStar() {
         val songId = currentSongId ?: return
@@ -348,6 +456,7 @@ class PlaybackService : MediaSessionService() {
     private fun releaseSession() {
         targetJob?.cancel()
         castStarJob?.cancel()
+        homeChangesJob?.cancel()
         starJob?.cancel()
         historySampling?.cancel()
         if (phonePlayer === localPlayer) phonePlayer = null
@@ -370,8 +479,15 @@ class PlaybackService : MediaSessionService() {
     companion object {
         private const val CAST_SWIPE_PAUSE_TIMEOUT_MS = 1_000L
 
+        /** At least 5 s (spec §4), so a play that bumps Recently played doesn't reshuffle Home at once. */
+        private const val HOME_CHANGE_DEBOUNCE_MS = 5_000L
+
         internal var phonePlayer: Player? = null
             private set
+
+        /** Lets a Robolectric test treat its own browser as a car; Android Auto can't connect there. */
+        @VisibleForTesting
+        internal var carControllerForTest: ((MediaSession.ControllerInfo) -> Boolean)? = null
     }
 
     override fun onDestroy() {
@@ -385,6 +501,17 @@ class PlaybackService : MediaSessionService() {
 
 // The command keeps its old name so controllers that already know it keep working.
 internal val STAR_COMMAND = SessionCommand("com.subtracks.STAR", Bundle.EMPTY)
+
+/** Android Auto's Now Playing button for an Instant Mix of the playing song (AA-05). */
+internal val MIX_COMMAND = SessionCommand("maekster.INSTANT_MIX", Bundle.EMPTY)
+
+@OptIn(UnstableApi::class)
+internal fun instantMixButton(displayName: String): CommandButton =
+    CommandButton
+        .Builder(CommandButton.ICON_RADIO)
+        .setSessionCommand(MIX_COMMAND)
+        .setDisplayName(displayName)
+        .build()
 
 /** The notification's favorite button: a filled heart once the track is a favorite, an outline before. */
 internal fun favoriteButton(
