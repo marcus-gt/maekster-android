@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Bundle
 import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.ForwardingPlayer
@@ -217,6 +218,41 @@ class CastPlaybackServiceTest {
 
             runBlocking { preferences.setMusicAssistantEnabled(false) }
             await { session.player === local }
+        }
+
+    @Test
+    fun instantMixJoinsTheSessionWideButtonsOnlyWhileACarIsConnected() =
+        withService { service, session, _, _, _, _ ->
+            // Every controller here shares the app's package, so a hint marks the browser that plays the car.
+            PlaybackService.carControllerForTest = { it.connectionHints.getBoolean("car") }
+            try {
+                session.player.setMediaItem(
+                    MediaItem
+                        .Builder()
+                        .setMediaId("present")
+                        .setUri("file:///dev/null")
+                        .build(),
+                )
+                await { session.mediaButtonPreferences.map { it.icon } == listOf(CommandButton.ICON_HEART_UNFILLED) }
+                allowControllerBinding(service)
+                val connecting =
+                    MediaBrowser
+                        .Builder(service, session.token)
+                        .setConnectionHints(Bundle().apply { putBoolean("car", true) })
+                        .buildAsync()
+                await { connecting.isDone }
+                val car = connecting.get()
+                // Android Auto reads the platform session, which follows the session-wide list, not the car's own.
+                await {
+                    session.mediaButtonPreferences.map { it.icon } ==
+                        listOf(CommandButton.ICON_HEART_UNFILLED, CommandButton.ICON_RADIO)
+                }
+                assertEquals(MIX_COMMAND, session.mediaButtonPreferences.last().sessionCommand)
+                car.release()
+                await { session.mediaButtonPreferences.map { it.icon } == listOf(CommandButton.ICON_HEART_UNFILLED) }
+            } finally {
+                PlaybackService.carControllerForTest = null
+            }
         }
 
     @Test

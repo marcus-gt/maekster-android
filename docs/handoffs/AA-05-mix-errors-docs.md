@@ -11,9 +11,13 @@ Spec: [ANDROID_AUTO_SPEC.md](../ANDROID_AUTO_SPEC.md) §5, §7 (failures), §9.
   calls `InstantMixPlayer.play`, as the phone's song menu does (server online, cached or local mix of downloads
   offline). It starts through the phone path (`playMix`), not the session, because the car is already connected to the
   playing session.
-- **Car-only button.** `PlaybackService.publishButtons()` sets the heart for everyone, then heart + Instant Mix per
-  connected car controller (`isAutoCompanionController` / `isAutomotiveController`); `onConnect` gives a car the same
-  list. The phone's notification and lock screen keep the heart alone.
+- **Button while a car is connected.** `PlaybackService.publishButtons()` sets the session-wide list to heart +
+  Instant Mix while any car controller (`isAutoCompanionController` / `isAutomotiveController`) is connected, and to
+  the heart alone otherwise; `onPostConnect` and `onDisconnected` of a car republish it. Fix of 2 Jan 2027: the first
+  version set heart + mix per car controller, and the DHU showed no mix button. `dumpsys media_session` showed
+  the platform session carrying only "Add to Favorites": Android Auto 17.9 is a legacy controller and reads the platform
+  session's custom actions, which Media3 builds from the session-wide list (the notification's). So during a drive the
+  phone's notification also shows Instant Mix; outside the car it keeps the heart alone.
 - **Driver messages.** `AutoPlayException(messageRes)`; `driverError()` in `AutoLibraryCallback.kt` maps failures to
   a `SessionError` with a localized message, sent with `MediaSession.sendError(controller, …)` from `onSetMediaItems`
   and from the mix command. Mapping: nothing to mix `mix_empty`; mix crashes `mix_failed`; mood radio results by the
@@ -37,7 +41,12 @@ mood radio with AudioMuse unreachable, stale album, unknown mood, generic). Both
   0 failures, 0 errors, 0 skipped. Committed on the owner's standing instruction; not pushed.
 - **Not verified:** that Android Auto 17.9 shows the Instant Mix button (Media3 sends it as a legacy custom action) and
   shows `sendError` messages (Media3 sets a non-fatal error on the legacy playback state). Needs the DHU.
-- Not covered by tests: the per-controller buttons (Robolectric's browser is not a car package).
+- 2 Jan 2027 fix: `CastPlaybackServiceTest.instantMixJoinsTheSessionWideButtonsOnlyWhileACarIsConnected` treats a
+  browser with a `car` connection hint as the car (`PlaybackService.carControllerForTest`). The session-wide list
+  gains the mix button while the browser is connected and loses it after release. Fails on the per-controller version.
+  Full checks: BUILD SUCCESSFUL, 2422 tests, 0 failures. On the Pixel 9 nightly, `dumpsys media_session` lists
+  "Add to Favorites" and "Instant Mix", and the owner saw the Instant Mix button on the DHU's Now Playing.
+  Still unchecked on the DHU: what tapping it does, and the `sendError` messages.
 
 ## Known gaps
 

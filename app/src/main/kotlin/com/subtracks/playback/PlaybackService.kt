@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.annotation.OptIn
+import androidx.annotation.VisibleForTesting
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -106,8 +107,21 @@ class PlaybackService : MediaLibraryService() {
                                 .add(MIX_COMMAND)
                                 .build(),
                         )
-                if (isCar(session, controller)) result.setMediaButtonPreferences(buttons(car = true))
                 return result.build()
+            }
+
+            override fun onPostConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+            ) {
+                if (isCar(session, controller)) publishButtons()
+            }
+
+            override fun onDisconnected(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+            ) {
+                if (isCar(session, controller)) publishButtons(leaving = controller)
             }
 
             override fun onCustomCommand(
@@ -390,15 +404,14 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * The heart while a library song plays. A car also gets Instant Mix (AA-05); the phone's notification and lock
-     * screen keep the heart alone.
+     * The heart while a library song plays, plus Instant Mix while a car is connected (AA-05). Android Auto reads the
+     * platform session's custom actions, which Media3 builds from the session-wide list (the same one the notification
+     * uses), so per-controller buttons never reach it. Outside the car the phone keeps the heart alone.
      */
-    private fun publishButtons() {
+    private fun publishButtons(leaving: MediaSession.ControllerInfo? = null) {
         val session = session ?: return
-        session.setMediaButtonPreferences(buttons(car = false))
-        session.connectedControllers
-            .filter { isCar(session, it) }
-            .forEach { session.setMediaButtonPreferences(it, buttons(car = true)) }
+        val car = session.connectedControllers.any { it != leaving && isCar(session, it) }
+        session.setMediaButtonPreferences(buttons(car))
     }
 
     private fun buttons(car: Boolean): List<CommandButton> {
@@ -410,7 +423,9 @@ class PlaybackService : MediaLibraryService() {
     private fun isCar(
         session: MediaSession,
         controller: MediaSession.ControllerInfo,
-    ): Boolean = session.isAutoCompanionController(controller) || session.isAutomotiveController(controller)
+    ): Boolean =
+        carControllerForTest?.invoke(controller)
+            ?: (session.isAutoCompanionController(controller) || session.isAutomotiveController(controller))
 
     private fun toggleStar() {
         val songId = currentSongId ?: return
@@ -469,6 +484,10 @@ class PlaybackService : MediaLibraryService() {
 
         internal var phonePlayer: Player? = null
             private set
+
+        /** Lets a Robolectric test treat its own browser as a car; Android Auto can't connect there. */
+        @VisibleForTesting
+        internal var carControllerForTest: ((MediaSession.ControllerInfo) -> Boolean)? = null
     }
 
     override fun onDestroy() {
